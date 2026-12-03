@@ -3,25 +3,39 @@ import { prisma } from '../../lib/prisma.js';
 import { assertStaffCourseAccess, CourseAccessUser } from '../../utils/assertCourseAccess.js';
 
 // 1. Teacher creates a report
-const createWeeklyReport = async (authUserId: string, payload: any) => {
-  // A. Find the Teacher's profile ID using their login ID
-  const teacherProfile = await prisma.teacher.findUnique({ where: { userId: authUserId } });
-  if (!teacherProfile) throw new AppError(403, 'Teacher profile not found.');
+const createWeeklyReport = async (authUser: CourseAccessUser, payload: any) => {
+  // A. Verify course exists and this teacher is assigned to it (ADMIN allowed for any existing course)
+  const { course, teacher } = await assertStaffCourseAccess(authUser, payload.courseId);
 
-  // B. Verify the student is actually enrolled in this course
+  const reportTeacherId = teacher?.id ?? course.teacherId;
+  if (!reportTeacherId) {
+    throw new AppError(400, 'Cannot create a report for a course without an assigned teacher.');
+  }
+
+  // B. Verify the student is actively enrolled in this course
   const isEnrolled = await prisma.enrollment.findUnique({
     where: { studentId_courseId: { studentId: payload.studentId, courseId: payload.courseId } },
   });
 
-  if (!isEnrolled) {
-    throw new AppError(400, 'Cannot create a report for a student not enrolled in this course.');
+  if (!isEnrolled || isEnrolled.status !== 'ACTIVE') {
+    throw new AppError(
+      400,
+      'Cannot create a report for a student not actively enrolled in this course.'
+    );
   }
 
-  // C. Create the report
+  // C. Create the report with explicitly mapped fields
   const result = await prisma.weeklyReport.create({
     data: {
-      ...payload,
-      teacherId: teacherProfile.id, // Attach the exact teacher who wrote this
+      studentId: payload.studentId,
+      courseId: payload.courseId,
+      weekStartDate: new Date(payload.weekStartDate),
+      daysPresent: payload.daysPresent,
+      daysAbsent: payload.daysAbsent,
+      examScore: payload.examScore ?? null,
+      behaviorStatus: payload.behaviorStatus ?? 'NORMAL',
+      teacherComments: payload.teacherComments ?? null,
+      teacherId: reportTeacherId,
     },
   });
   return result;

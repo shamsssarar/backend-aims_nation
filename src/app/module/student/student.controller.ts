@@ -16,7 +16,11 @@ const getAllStudents = catchAsync(async (req: Request, res: Response) => {
 //update student
 const updateStudent = catchAsync(async (req: Request, res: Response) => {
   const { id } = req.params;
-  const result = await StudentServices.updateStudent(id as string, req.body);
+  const authUser = {
+    id: req.user?.id as string,
+    role: (req.user as any)?.role as string | undefined,
+  };
+  const result = await StudentServices.updateStudent(id as string, req.body, authUser);
 
   res.status(200).json({
     success: true,

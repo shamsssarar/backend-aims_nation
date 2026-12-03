@@ -5,8 +5,11 @@ import { catchAsync } from '../../shared/catchAsync.js';
 import { sendResponse } from '../../shared/sendRespose.js';
 
 const createWeeklyReport = catchAsync(async (req: Request, res: Response) => {
-  const authUserId = req.user?.id as string; // Base Auth ID
-  const result = await WeeklyReportServices.createWeeklyReport(authUserId, req.body);
+  const authUser = {
+    id: req.user?.id as string,
+    role: (req.user as any)?.role as string | undefined,
+  };
+  const result = await WeeklyReportServices.createWeeklyReport(authUser, req.body);
 
   sendResponse(res, {
     httpStatusCode: 201,
