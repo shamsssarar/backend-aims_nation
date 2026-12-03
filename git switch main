@@ -1,0 +1,35 @@
+[33mcommit edac35a1308d68c2bfa75b5eb6ea6c700fffca76[m
+Author: shamsssarar <shamsssarar@gmail.com>
+Date:   Thu Dec 3 12:54:19 2026 +0600
+
+    fix:Teacher Course-Ownership Access Controlled
+
+ jest.config.js                                     |   14 [32m+[m
+ package-lock.json                                  | 8557 [32m+++++++++++++++[m[31m-----[m
+ package.json                                       |    9 [32m+[m[31m-[m
+ src/app.ts                                         |   41 [32m+[m[31m-[m
+ src/app/config/env.ts                              |    8 [32m+[m
+ src/app/lib/auth.ts                                |    1 [32m+[m
+ src/app/module/ai/ai.service.ts                    |   39 [32m+[m[31m-[m
+ src/app/module/enrollment/enrollment.controller.ts |    6 [32m+[m[31m-[m
+ src/app/module/enrollment/enrollment.service.ts    |   18 [32m+[m[31m-[m
+ src/app/module/payment/payment.controller.ts       |   78 [32m+[m[31m-[m
+ src/app/module/payment/payment.route.ts            |   15 [32m+[m[31m-[m
+ src/app/module/payment/payment.service.test.ts     |  282 [32m+[m
+ src/app/module/payment/payment.service.ts          |  155 [32m+[m[31m-[m
+ src/app/module/payment/payment.validation.ts       |    6 [32m+[m[31m-[m
+ src/app/module/profile/profile.route.ts            |    4 [32m+[m[31m-[m
+ .../studyMaterial/studyMaterial.controller.ts      |   11 [32m+[m[31m-[m
+ .../module/studyMaterial/studyMaterial.service.ts  |   34 [32m+[m[31m-[m
+ src/app/module/user/user.controller.ts             |   16 [32m+[m
+ src/app/module/user/user.route.ts                  |   16 [32m+[m[31m-[m
+ src/app/module/user/user.service.ts                |   34 [32m+[m[31m-[m
+ src/app/module/user/user.validation.ts             |   17 [32m+[m[31m-[m
+ .../module/weeklyReport/weeklyReport.controller.ts |    6 [32m+[m[31m-[m
+ .../module/weeklyReport/weeklyReport.service.ts    |   12 [32m+[m[31m-[m
+ src/app/utils/assertCourseAccess.ts                |   51 [32m+[m
+ src/app/utils/cloudinary.ts                        |   37 [32m+[m[31m-[m
+ src/app/utils/upload.ts                            |   45 [32m+[m[31m-[m
+ tsconfig.jest.json                                 |   13 [32m+[m
+ tsconfig.json                                      |    2 [32m+[m[31m-[m
+ 28 files changed, 7432 insertions(+), 2095 deletions(-)

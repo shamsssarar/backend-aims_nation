@@ -1,0 +1,20 @@
+[33mc5b387c[m[33m ([m[1;36mHEAD[m[33m -> [m[1;32magents/repository-reconnaissance-audit[m[33m, [m[1;31morigin/agents/repository-reconnaissance-audit[m[33m, [m[1;32mmain[m[33m)[m HEAD@{0}: checkout: moving from main to agents/repository-reconnaissance-audit
+[33mc5b387c[m[33m ([m[1;36mHEAD[m[33m -> [m[1;32magents/repository-reconnaissance-audit[m[33m, [m[1;31morigin/agents/repository-reconnaissance-audit[m[33m, [m[1;32mmain[m[33m)[m HEAD@{1}: merge agents/repository-reconnaissance-audit: Fast-forward
+[33mc519f64[m[33m ([m[1;31morigin/main[m[33m, [m[1;31morigin/HEAD[m[33m)[m HEAD@{2}: checkout: moving from edac35a1308d68c2bfa75b5eb6ea6c700fffca76 to main
+[33medac35a[m HEAD@{3}: commit: fix:Teacher Course-Ownership Access Controlled
+[33mc5b387c[m[33m ([m[1;36mHEAD[m[33m -> [m[1;32magents/repository-reconnaissance-audit[m[33m, [m[1;31morigin/agents/repository-reconnaissance-audit[m[33m, [m[1;32mmain[m[33m)[m HEAD@{4}: checkout: moving from e2840efafeb59ee98b624e93a44435e7529852d8 to origin/agents/repository-reconnaissance-audit
+[33me2840ef[m HEAD@{5}: commit: done
+[33mb974daa[m HEAD@{6}: checkout: moving from main to origin/agents/repository-reconnaissance-audit
+[33mc519f64[m[33m ([m[1;31morigin/main[m[33m, [m[1;31morigin/HEAD[m[33m)[m HEAD@{7}: commit: done
+[33m9ec225c[m HEAD@{8}: commit: feat(ai): finalize RAG architecture and chat system
+[33m993452a[m HEAD@{9}: commit: feat(api): add branded HTML landing page to root route
+[33me0bb042[m HEAD@{10}: commit: feat(auth): integrate Google OAuth via better-auth
+[33m9258c84[m HEAD@{11}: commit: fix(api): align query builder fields with Prisma schema
+[33m5e3c915[m HEAD@{12}: commit: private parseRangeFilter(value: Record<string, string | number>): PrismaNumberFilter | PrismaStringFilter | Record<string, unknown> {
+[33m8b37e18[m HEAD@{13}: commit: feat: handled enrolled courses payment. withdrawing twice payment in a enrolled course
+[33mc311e80[m HEAD@{14}: commit: feat(profile): add image upload route and fix Prisma query error
+[33mae3e559[m HEAD@{15}: commit: feat: handled deployment perfectly of backend
+[33m3d1792d[m HEAD@{16}: commit: feat:added payment gateway of sslcommerz
+[33m0193e09[m HEAD@{17}: commit: feat: added another field in application schema
+[33ma46155b[m HEAD@{18}: commit: feat:added student module
+[33me3d5ee8[m HEAD@{19}: commit: feat:added studyMaterial module
