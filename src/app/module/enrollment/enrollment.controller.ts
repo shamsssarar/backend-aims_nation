@@ -54,8 +54,12 @@ const getMyEnrollments = catchAsync(async (req: Request, res: Response) => {
 const getCourseEnrollments = catchAsync(async (req: Request, res: Response) => {
   // We get the courseId from the URL parameter (e.g., /course-roster/12345)
   const { courseId } = req.params;
+  const authUser = {
+    id: req.user?.id as string,
+    role: (req.user as any)?.role as string | undefined,
+  };
 
-  const result = await EnrollmentServices.getCourseEnrollments(courseId as string);
+  const result = await EnrollmentServices.getCourseEnrollments(courseId as string, authUser);
 
   sendResponse(res, {
     httpStatusCode: 200,

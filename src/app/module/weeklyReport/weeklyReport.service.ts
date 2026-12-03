@@ -1,5 +1,6 @@
 import AppError from '../../errorHelpers/AppError.js';
 import { prisma } from '../../lib/prisma.js';
+import { assertStaffCourseAccess, CourseAccessUser } from '../../utils/assertCourseAccess.js';
 
 // 1. Teacher creates a report
 const createWeeklyReport = async (authUserId: string, payload: any) => {
@@ -45,11 +46,18 @@ const getMyReports = async (authUserId: string) => {
 };
 
 // 3. Teacher/Admin views reports for a course
-const getCourseReports = async (courseId: string) => {
+const getCourseReports = async (courseId: string, authUser: CourseAccessUser) => {
+  await assertStaffCourseAccess(authUser, courseId);
+
   return await prisma.weeklyReport.findMany({
     where: { courseId },
     include: {
-      student: { include: { user: { select: { name: true, email: true } } } },
+      student: {
+        select: {
+          id: true,
+          user: { select: { name: true } },
+        },
+      },
     },
     orderBy: { weekStartDate: 'desc' },
   });

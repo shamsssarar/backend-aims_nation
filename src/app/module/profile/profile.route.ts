@@ -4,7 +4,7 @@ import { ProfileControllers } from './profile.controller.js';
 import { ProfileValidations } from './profile.validation.js';
 import checkAuth from '../../middleware/checkAuth.js';
 import { validateRequest } from '../../middleware/validateRequest.js';
-import { upload } from '../../utils/upload.js';
+import { uploadImage } from '../../utils/upload.js';
 
 const router = express.Router();
 
@@ -22,7 +22,7 @@ router.get('/me', checkAuth(['STUDENT', 'TEACHER', 'ADMIN']), ProfileControllers
 router.patch(
   '/me/image',
   checkAuth(['STUDENT', 'TEACHER', 'ADMIN']), // 1. Ensure they are logged in
-  upload.single('image'), // 2. Multer intercepts the file
+  uploadImage.single('image'), // 2. Multer intercepts the file (5 MB, images only)
   ProfileControllers.updateProfileImage // 3. Send to the controller
 );
 

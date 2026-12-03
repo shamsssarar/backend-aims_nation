@@ -1,6 +1,22 @@
 import AppError from '../../errorHelpers/AppError.js';
 import { prisma } from '../../lib/prisma.js';
-import { deleteFileFromCloudinary } from '../../utils/cloudinary.js';
+import {
+  deleteFileFromCloudinary,
+  getSignedCloudinaryUrl,
+} from '../../utils/cloudinary.js';
+import { assertStaffCourseAccess, CourseAccessUser } from '../../utils/assertCourseAccess.js';
+
+const attachSignedMaterialUrls = <
+  T extends { fileUrl: string; cloudinaryPublicId: string | null },
+>(
+  materials: T[]
+): T[] =>
+  materials.map((material) => ({
+    ...material,
+    fileUrl: material.cloudinaryPublicId
+      ? getSignedCloudinaryUrl(material.cloudinaryPublicId)
+      : material.fileUrl,
+  }));
 
 // 1. Teacher uploads a material
 
@@ -28,24 +44,30 @@ const getMaterialsForStudent = async (authUserId: string, courseId: string) => {
   }
 
   // C. Hand over the files
-  return await prisma.studyMaterial.findMany({
+  const materials = await prisma.studyMaterial.findMany({
     where: { courseId },
     include: {
       teacher: { include: { user: { select: { name: true } } } }, // Show who uploaded it
     },
     orderBy: { createdAt: 'desc' },
   });
+
+  return attachSignedMaterialUrls(materials);
 };
 
-// 3. Teacher/Admin view (No enrollment check needed)
-const getMaterialsForCourseTeacher = async (courseId: string) => {
-  return await prisma.studyMaterial.findMany({
+// 3. Teacher/Admin view (Admin: any course; Teacher: assigned course only)
+const getMaterialsForCourseTeacher = async (courseId: string, authUser: CourseAccessUser) => {
+  await assertStaffCourseAccess(authUser, courseId);
+
+  const materials = await prisma.studyMaterial.findMany({
     where: { courseId },
     include: {
       teacher: { include: { user: { select: { name: true } } } },
     },
     orderBy: { createdAt: 'desc' },
   });
+
+  return attachSignedMaterialUrls(materials);
 };
 
 // 4. Delete material — enforce ownership: only uploader teacher or ADMIN can delete
@@ -79,7 +101,7 @@ const deleteStudyMaterial = async (id: string, authUser: any) => {
   // 4. Delete cloudinary asset if present (best-effort)
   if (material.cloudinaryPublicId) {
     try {
-      await deleteFileFromCloudinary(material.cloudinaryPublicId);
+      await deleteFileFromCloudinary(material.cloudinaryPublicId, { isPrivate: true });
     } catch (err) {
       // Log and continue — DB record should still be deleted to avoid orphaned references in app
       console.warn('Failed to delete Cloudinary asset for material', material.id, err);

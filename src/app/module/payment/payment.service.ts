@@ -1,3 +1,4 @@
+import { randomBytes } from 'crypto';
 import { envVars } from '../../config/env.js';
 import AppError from '../../errorHelpers/AppError.js';
 import { prisma } from '../../lib/prisma.js';
@@ -122,7 +123,7 @@ const initPayment = async (authUserId: string, courseId: string) => {
   });
   if (!student) throw new AppError(404, 'Student not found');
 
-  const course = await prisma.course.findUnique({ where: { id: courseId } });
+  const course = await prisma.course.findFirst({ where: { id: courseId, deletedAt: null } });
   if (!course) throw new AppError(404, 'Course not found');
 
   const existingEnrollment = await prisma.enrollment.findFirst({
@@ -135,11 +136,11 @@ const initPayment = async (authUserId: string, courseId: string) => {
 
   if (existingEnrollment) {
     // Stop the function completely and return an error to the frontend
-    throw new Error('Student is already enrolled in this course.');
+    throw new AppError(400, 'Student is already enrolled in this course.');
   }
 
-  // 2. Generate a Unique Transaction ID
-  const tran_id = `AIMS_${new Date().getTime()}_${Math.floor(Math.random() * 1000)}`;
+  // 2. Generate an unguessable Transaction ID (128-bit cryptographic random hex)
+  const tran_id = `AIMS_${randomBytes(16).toString('hex')}`;
 
   // 3. Save PENDING payment to Database
   await prisma.invoice.create({
@@ -158,11 +159,11 @@ const initPayment = async (authUserId: string, courseId: string) => {
     currency: 'BDT',
     tran_id: tran_id, // Use the unique ID we just created
 
-    // 👉 THESE URLS ARE CRITICAL! SSLCommerz will redirect users here after payment.
-    success_url: `http://localhost:5000/api/v1/payments/success/${tran_id}`,
-    fail_url: `http://localhost:5000/api/v1/payments/fail/${tran_id}`,
-    cancel_url: `http://localhost:5000/api/v1/payments/cancel/${tran_id}`,
-    ipn_url: `http://localhost:5000/api/v1/payments/ipn`, // Webhook URL
+    // Callback URLs built from environment config
+    success_url: `${envVars.BACKEND_URL}/api/v1/payments/success/${tran_id}`,
+    fail_url: `${envVars.BACKEND_URL}/api/v1/payments/fail/${tran_id}`,
+    cancel_url: `${envVars.BACKEND_URL}/api/v1/payments/cancel/${tran_id}`,
+    ipn_url: `${envVars.BACKEND_URL}/api/v1/payments/ipn`,
 
     shipping_method: 'No',
     product_name: course.title,
@@ -175,7 +176,7 @@ const initPayment = async (authUserId: string, courseId: string) => {
     cus_city: 'Dhaka',
     cus_postcode: '1000',
     cus_country: 'Bangladesh',
-    cus_phone: '01700000000', // Ideally, pull this from user profile
+    cus_phone: student.contactNo || '01700000000',
   };
 
   // 5. Initialize with SSLCommerz
@@ -195,10 +196,144 @@ const initPayment = async (authUserId: string, courseId: string) => {
   }
 };
 
+const verifyAndCompletePayment = async (tranId: string, valId?: string) => {
+  if (!tranId) {
+    throw new AppError(400, 'Transaction ID is required');
+  }
+
+  const invoice = await prisma.invoice.findUnique({
+    where: { transactionId: tranId },
+  });
+
+  if (!invoice) {
+    throw new AppError(404, 'Invoice not found');
+  }
+
+  // Idempotent: if already PAID (e.g., IPN and redirect both fired), return cleanly
+  if (invoice.status === 'PAID') {
+    return { status: 'PAID', alreadyProcessed: true };
+  }
+
+  // Only PENDING invoices can transition to PAID
+  if (invoice.status !== 'PENDING') {
+    throw new AppError(400, `Cannot complete payment for invoice in ${invoice.status} state`);
+  }
+
+  if (!valId) {
+    throw new AppError(400, 'Missing SSLCommerz validation ID (val_id)');
+  }
+
+  const sslcz = new SSLCommerzPayment(store_id, store_passwd, is_live);
+  const validation = await sslcz.validate({ val_id: valId });
+
+  const isValidStatus =
+    validation?.status === 'VALID' || validation?.status === 'VALIDATED';
+  const matchesTranId = validation?.tran_id === invoice.transactionId;
+  const matchesAmount = Math.abs(Number(validation?.amount) - invoice.amount) < 0.01;
+  const currency = validation?.currency_type || validation?.currency;
+  const matchesCurrency = currency === 'BDT';
+
+  if (!isValidStatus || !matchesTranId || !matchesAmount || !matchesCurrency) {
+    throw new AppError(400, 'SSLCommerz payment validation failed');
+  }
+
+  return await prisma.$transaction(async (tx) => {
+    // Atomic conditional update: only PENDING -> PAID succeeds
+    const updated = await tx.invoice.updateMany({
+      where: {
+        id: invoice.id,
+        status: 'PENDING',
+      },
+      data: {
+        status: 'PAID',
+        paymentDate: new Date(),
+        paymentMethod: validation?.card_type || 'SSLCOMMERZ',
+      },
+    });
+
+    // Another concurrent callback (e.g. IPN vs success redirect) already completed it
+    if (updated.count === 0) {
+      return { status: 'PAID', alreadyProcessed: true };
+    }
+
+    const existingEnrollment = await tx.enrollment.findUnique({
+      where: {
+        studentId_courseId: {
+          studentId: invoice.studentId,
+          courseId: invoice.courseId,
+        },
+      },
+    });
+
+    if (!existingEnrollment) {
+      await tx.enrollment.create({
+        data: {
+          studentId: invoice.studentId,
+          courseId: invoice.courseId,
+          status: 'ACTIVE',
+        },
+      });
+    } else if (existingEnrollment.status !== 'ACTIVE') {
+      await tx.enrollment.update({
+        where: { id: existingEnrollment.id },
+        data: { status: 'ACTIVE' },
+      });
+    }
+
+    return { status: 'PAID', alreadyProcessed: false };
+  });
+};
+
+const markPaymentFailedOrCancelled = async (
+  tranId: string,
+  targetStatus: 'FAILED' | 'CANCELLED'
+) => {
+  if (!tranId) {
+    throw new AppError(400, 'Transaction ID is required');
+  }
+
+  return await prisma.$transaction(async (tx) => {
+    const invoice = await tx.invoice.findUnique({
+      where: { transactionId: tranId },
+    });
+
+    if (!invoice) {
+      throw new AppError(404, 'Invoice not found');
+    }
+
+    // Idempotent if already in the target status
+    if (invoice.status === targetStatus) {
+      return { status: invoice.status, alreadyProcessed: true };
+    }
+
+    // Never downgrade a PAID or non-PENDING invoice
+    if (invoice.status !== 'PENDING') {
+      throw new AppError(
+        400,
+        `Cannot mark invoice as ${targetStatus} from ${invoice.status} state`
+      );
+    }
+
+    await tx.invoice.updateMany({
+      where: {
+        id: invoice.id,
+        status: 'PENDING',
+      },
+      data: {
+        status: targetStatus,
+      },
+    });
+
+    return { status: targetStatus, alreadyProcessed: false };
+  });
+};
+
 export const PaymentServices = {
   createPendingPayment,
   confirmPaymentAndEnroll,
   getMyPayments,
   getAllPayments,
   initPayment,
+  verifyAndCompletePayment,
+  markPaymentFailedOrCancelled,
 };

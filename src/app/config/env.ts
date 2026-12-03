@@ -10,6 +10,8 @@ interface EnvConfig {
   DATABASE_URL: string;
   BETTER_AUTH_SECRET: string;
   BETTER_AUTH_URL: string;
+  FRONTEND_URL: string;
+  BACKEND_URL: string;
   // ACCESS_TOKEN_SECRET: string;
   // REFRESH_TOKEN_SECRET: string;
   // ACCESS_TOKEN_EXPIRES_IN: string;
@@ -67,6 +69,12 @@ const loadEnvVariables = (): EnvConfig => {
     DATABASE_URL: process.env.DATABASE_URL || '',
     BETTER_AUTH_SECRET: process.env.BETTER_AUTH_SECRET as string,
     BETTER_AUTH_URL: process.env.BETTER_AUTH_URL || '',
+    FRONTEND_URL: (process.env.FRONTEND_URL || 'http://localhost:3000').replace(/\/+$/, ''),
+    BACKEND_URL: (
+      process.env.BACKEND_URL ||
+      process.env.BETTER_AUTH_URL ||
+      'http://localhost:5000'
+    ).replace(/\/+$/, ''),
     // ACCESS_TOKEN_SECRET: process.env.ACCESS_TOKEN_SECRET as string,
     // REFRESH_TOKEN_SECRET: process.env.REFRESH_TOKEN_SECRET as string,
     // ACCESS_TOKEN_EXPIRES_IN: process.env.ACCESS_TOKEN_EXPIRES_IN as string,

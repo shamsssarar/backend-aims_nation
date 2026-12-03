@@ -6,4 +6,8 @@ const createPaymentSchema = z.object({
   paymentMethod: z.string('Payment method is required').optional(),
 });
 
-export const PaymentValidations = { createPaymentSchema };
+const initPaymentSchema = z.object({
+  courseId: z.string('Course ID is required').min(1, 'Course ID is required'),
+});
+
+export const PaymentValidations = { createPaymentSchema, initPaymentSchema };

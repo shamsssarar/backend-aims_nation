@@ -16,8 +16,11 @@ const getMaterialsForCourse = catchAsync(async (req: Request, res: Response) => 
   if (role === 'STUDENT') {
     result = await StudyMaterialServices.getMaterialsForStudent(authUserId, courseId as string);
   } else {
-    // Admins and Teachers bypass the enrollment check
-    result = await StudyMaterialServices.getMaterialsForCourseTeacher(courseId as string);
+    // Admins can access any course; Teachers must be assigned to the course
+    result = await StudyMaterialServices.getMaterialsForCourseTeacher(courseId as string, {
+      id: authUserId,
+      role,
+    });
   }
 
   sendResponse(res, {
@@ -56,7 +59,9 @@ const uploadMaterial = catchAsync(async (req: Request, res: Response) => {
   if (!courseId) {
     throw new AppError(400, 'Course ID is required.');
   }
-  const cloudinaryResult = await uploadFileToCloudinary(file.buffer, file.originalname);
+  const cloudinaryResult = await uploadFileToCloudinary(file.buffer, file.originalname, {
+    isPrivate: true,
+  });
 
   const payload = {
     title,

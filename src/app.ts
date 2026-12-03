@@ -17,7 +17,46 @@ app.use(
   })
 );
 
-app.use(express.urlencoded({ extended: true }));
+// CSRF Origin guard for cookie-authenticated state-changing API requests
+// (excludes external SSLCommerz gateway callbacks/IPN)
+const trustedOrigins = new Set(
+  [
+    process.env.FRONTEND_URL,
+    'https://aims-nation-frontend.vercel.app',
+    'http://localhost:3000',
+  ]
+    .filter(Boolean)
+    .map((url) => url!.replace(/\/+$/, ''))
+);
+
+const sslCommerzCallbackPattern = /^\/api\/v1\/payments\/(success|fail|cancel|ipn)(\/|$)/;
+
+app.use('/api/v1', (req, res, next) => {
+  const isStateChanging = !['GET', 'HEAD', 'OPTIONS'].includes(req.method);
+  if (!isStateChanging || sslCommerzCallbackPattern.test(req.originalUrl)) {
+    return next();
+  }
+
+  const originHeader = req.headers.origin || req.headers.referer;
+  if (originHeader) {
+    try {
+      const requestOrigin = new URL(originHeader).origin;
+      if (!trustedOrigins.has(requestOrigin)) {
+        return res.status(403).json({
+          success: false,
+          message: 'Forbidden: untrusted request origin',
+        });
+      }
+    } catch {
+      return res.status(403).json({
+        success: false,
+        message: 'Forbidden: invalid request origin',
+      });
+    }
+  }
+
+  next();
+});
 
 //routes
 app.use('/api/v1', IndexRoutes);

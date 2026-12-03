@@ -6,6 +6,7 @@ import { PaymentValidations } from './payment.validation.js';
 import { auth } from '../../lib/auth.js';
 
 const router = express.Router();
+const sslCommerzFormParser = express.urlencoded({ extended: false });
 
 // 1. STUDENT requests to buy a course
 router.post(
@@ -24,10 +25,16 @@ router.get('/', checkAuth(['ADMIN']), PaymentControllers.getAllPayments);
 // 4. ADMIN approves payment (The Magic Button)
 router.patch('/:id/confirm', checkAuth(['ADMIN']), PaymentControllers.confirmPayment);
 
-router.post('/init', checkAuth(['STUDENT']), PaymentControllers.initPayment);
+router.post(
+  '/init',
+  checkAuth(['STUDENT']),
+  validateRequest(PaymentValidations.initPaymentSchema),
+  PaymentControllers.initPayment
+);
 
-router.post('/success/:tranId', PaymentControllers.paymentSuccess);
-router.post('/fail/:tranId', PaymentControllers.paymentFail);
-router.post('/cancel/:tranId', PaymentControllers.paymentCancel);
+router.post('/success/:tranId', sslCommerzFormParser, PaymentControllers.paymentSuccess);
+router.post('/fail/:tranId', sslCommerzFormParser, PaymentControllers.paymentFail);
+router.post('/cancel/:tranId', sslCommerzFormParser, PaymentControllers.paymentCancel);
+router.post('/ipn', sslCommerzFormParser, PaymentControllers.paymentIPN);
 
 export const PaymentRoutes = router;

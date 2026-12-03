@@ -61,10 +61,26 @@ const deleteUser = catchAsync(async (req: Request, res: Response) => {
   });
 });
 
+const updateUserRole = catchAsync(async (req: Request, res: Response) => {
+  const { id } = req.params;
+  const { role } = req.body;
+  const actorUserId = req.user?.id as string;
+
+  const result = await userServices.updateUserRole(id as string, role, actorUserId);
+
+  sendResponse(res, {
+    httpStatusCode: 200,
+    success: true,
+    message: 'User role updated successfully',
+    data: result,
+  });
+});
+
 export const userControllers = {
   createUser,
   getAllUsers,
   getUserById,
   updateUser,
+  updateUserRole,
   deleteUser,
 };

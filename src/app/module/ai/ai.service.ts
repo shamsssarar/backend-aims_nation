@@ -26,7 +26,10 @@ const normalizeUserMessage = (message: string) => {
     throw new AppError(400, 'Message is required');
   }
   if (normalized.length > MAX_PUBLIC_MESSAGE_LENGTH) {
-    throw new AppError(400, `Message is too long. Maximum ${MAX_PUBLIC_MESSAGE_LENGTH} characters.`);
+    throw new AppError(
+      400,
+      `Message is too long. Maximum ${MAX_PUBLIC_MESSAGE_LENGTH} characters.`
+    );
   }
   return normalized;
 };
@@ -129,15 +132,22 @@ export const askTutorService = async (
     if (!teacherProfile) throw new AppError(403, 'Teacher profile not found.');
 
     if (courseId) {
-      const course = await prisma.course.findFirst({ where: { id: courseId, teacherId: teacherProfile.id }, select: { id: true } });
+      const course = await prisma.course.findFirst({
+        where: { id: courseId, teacherId: teacherProfile.id },
+        select: { id: true },
+      });
       if (!course) {
         throw new AppError(403, 'You do not have permission to access this course.');
       }
       allowedCourseIds = [courseId];
     } else {
-      const courses = await prisma.course.findMany({ where: { teacherId: teacherProfile.id }, select: { id: true } });
+      const courses = await prisma.course.findMany({
+        where: { teacherId: teacherProfile.id },
+        select: { id: true },
+      });
       allowedCourseIds = courses.map((c) => c.id);
-      if (allowedCourseIds.length === 0) throw new AppError(403, 'No assigned courses found for this teacher.');
+      if (allowedCourseIds.length === 0)
+        throw new AppError(403, 'No assigned courses found for this teacher.');
     }
   } else if (role === 'ADMIN') {
     if (courseId) {
@@ -160,10 +170,15 @@ export const askTutorService = async (
   const vectorString = `[${queryVector.join(',')}]`;
 
   // 2. Build a safe IN list (escape single quotes as a pragmatic measure)
-  const sanitizedIds = allowedCourseIds.map((id) => id.replace(/'/g, "''")).map((id) => `'${id}'`).join(',');
+  const sanitizedIds = allowedCourseIds
+    .map((id) => id.replace(/'/g, "''"))
+    .map((id) => `'${id}'`)
+    .join(',');
 
   // 3. Scoped retrieval by allowed courseIds
-  const relevantChunks = await prisma.$queryRawUnsafe(
+  const relevantChunks = await prisma.$queryRawUnsafe<
+    Array<{ content: string; metadata: unknown; sourceId: string; distance: number }>
+  >(
     `SELECT content, metadata, sourceId, (embedding <=> ${vectorString}::vector) as distance
      FROM "document_embeddings"
      WHERE "sourceType" = 'COURSE'
@@ -203,12 +218,20 @@ export const askTutorService = async (
   const result = await chat.sendMessage(augmentedPrompt);
 
   // 7. Audit log
-  console.info('AI retrieval', { userId: authUser.id, role, allowedCourseIds, returnedSources: relevantChunks.map((r: any) => r.sourceId) });
+  console.info('AI retrieval', {
+    userId: authUser.id,
+    role,
+    allowedCourseIds,
+    returnedSources: relevantChunks.map((r: any) => r.sourceId),
+  });
 
   return result.response.text();
 };
 
-export const askTutorPublicService = async (userMessage: string, courseId: string | null = null) => {
+export const askTutorPublicService = async (
+  userMessage: string,
+  courseId: string | null = null
+) => {
   const normalizedMessage = normalizeUserMessage(userMessage);
   const keywords = extractKeywords(normalizedMessage);
   const broadQuery = isBroadCatalogQuery(normalizedMessage);

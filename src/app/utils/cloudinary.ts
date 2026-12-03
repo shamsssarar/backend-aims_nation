@@ -11,7 +11,8 @@ cloudinary.config({
 
 export const uploadFileToCloudinary = async (
   buffer: Buffer,
-  fileName: string
+  fileName: string,
+  options?: { isPrivate?: boolean }
 ): Promise<UploadApiResponse> => {
   if (!buffer || !fileName) {
     throw new AppError(400, 'File buffer and file name are required for upload');
@@ -39,6 +40,7 @@ export const uploadFileToCloudinary = async (
       folder: `aims_nation_materials/${folder}`,
       public_id: uniqueName,
       resource_type: 'auto', // 👈 Let Cloudinary auto-detect the buffer type (Safe)
+      type: options?.isPrivate ? 'authenticated' : 'upload',
     };
 
     // 2. Add PDF-specific preview support without breaking the upload
@@ -59,15 +61,36 @@ export const uploadFileToCloudinary = async (
   });
 };
 
-export const deleteFileFromCloudinary = async (publicId?: string): Promise<any> => {
+export const getSignedCloudinaryUrl = (
+  publicId: string,
+  expiresInSeconds = 900
+): string => {
+  const expiresAt = Math.floor(Date.now() / 1000) + expiresInSeconds;
+  return cloudinary.url(publicId, {
+    type: 'authenticated',
+    resource_type: 'image',
+    sign_url: true,
+    secure: true,
+    expires_at: expiresAt,
+  });
+};
+
+export const deleteFileFromCloudinary = async (
+  publicId?: string,
+  options?: { isPrivate?: boolean }
+): Promise<any> => {
   if (!publicId) return null;
 
   return new Promise((resolve, reject) => {
-    cloudinary.uploader.destroy(publicId, (error, result) => {
-      if (error) {
-        return reject(new AppError(500, 'Failed to delete asset from Cloudinary'));
+    cloudinary.uploader.destroy(
+      publicId,
+      { type: options?.isPrivate ? 'authenticated' : 'upload' },
+      (error, result) => {
+        if (error) {
+          return reject(new AppError(500, 'Failed to delete asset from Cloudinary'));
+        }
+        resolve(result);
       }
-      resolve(result);
-    });
+    );
   });
 };

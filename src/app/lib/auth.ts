@@ -14,6 +14,7 @@ export const auth = betterAuth({
         type: 'string',
         required: false,
         defaultValue: 'STUDENT',
+        input: false,
       },
     },
   },

@@ -5,6 +5,7 @@ import { prisma } from '../../lib/prisma.js';
 import { randomUUID } from 'crypto';
 import { IQueryParams, IQueryResult } from '../../interfaces/query.interface.js';
 import { QueryBuilder } from '../../utils/queryBuilder.js';
+import { assertStaffCourseAccess, CourseAccessUser } from '../../utils/assertCourseAccess.js';
 
 const createEnrollment = async (payload: { studentId: string; courseId: string }) => {
   const { studentId, courseId } = payload;
@@ -128,7 +129,9 @@ const getMyEnrollments = async (authUserId: string) => {
   return result;
 };
 
-const getCourseEnrollments = async (courseId: string) => {
+const getCourseEnrollments = async (courseId: string, authUser: CourseAccessUser) => {
+  await assertStaffCourseAccess(authUser, courseId);
+
   const result = await prisma.enrollment.findMany({
     where: {
       courseId: courseId,
@@ -137,8 +140,17 @@ const getCourseEnrollments = async (courseId: string) => {
     include: {
       student: {
         select: {
-          user: true,
-          // We specifically DO NOT select the password or role here for security
+          id: true,
+          contactNo: true,
+          schoolGrade: true,
+          user: {
+            select: {
+              id: true,
+              name: true,
+              email: true,
+              image: true,
+            },
+          },
         },
       },
     },

@@ -30,7 +30,11 @@ const getMyReports = catchAsync(async (req: Request, res: Response) => {
 
 const getCourseReports = catchAsync(async (req: Request, res: Response) => {
   const { courseId } = req.params;
-  const result = await WeeklyReportServices.getCourseReports(courseId as string);
+  const authUser = {
+    id: req.user?.id as string,
+    role: (req.user as any)?.role as string | undefined,
+  };
+  const result = await WeeklyReportServices.getCourseReports(courseId as string, authUser);
 
   sendResponse(res, {
     httpStatusCode: 200,

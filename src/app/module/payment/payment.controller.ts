@@ -1,9 +1,8 @@
 import { Request, Response } from 'express';
-import { Prisma } from '@prisma/client';
 import { catchAsync } from '../../shared/catchAsync.js';
 import { sendResponse } from '../../shared/sendRespose.js';
 import { PaymentServices } from './payment.service.js';
-import { prisma } from '../../lib/prisma.js';
+import { envVars } from '../../config/env.js';
 
 const createPayment = catchAsync(async (req: Request, res: Response) => {
   const studentId = req.user?.id as string;
@@ -76,73 +75,41 @@ const initPayment = catchAsync(async (req: Request, res: Response) => {
 
 const paymentSuccess = catchAsync(async (req: Request, res: Response) => {
   const { tranId } = req.params as { tranId: string };
+  const valId = (req.body?.val_id || req.query?.val_id) as string | undefined;
 
-  // 1. Update the Invoice status to PAID in the database
-  await prisma.$transaction(async (tx: Prisma.TransactionClient) => {
-    // 1. Update the Invoice and return the updated record
-    const updatedInvoice = await tx.invoice.update({
-      where: { transactionId: tranId },
-      data: {
-        status: 'PAID',
-        paymentDate: new Date(),
-      },
-    });
+  await PaymentServices.verifyAndCompletePayment(tranId, valId);
 
-    // 2. Safety Check: Ensure they aren't already enrolled (prevents duplicates if SSLCommerz fires twice)
-    const existingEnrollment = await tx.enrollment.findFirst({
-      where: {
-        studentId: updatedInvoice.studentId,
-        courseId: updatedInvoice.courseId,
-      },
-    });
+  res.redirect(`${envVars.FRONTEND_URL}/payments/success?transactionId=${tranId}`);
+});
 
-    // 3. Create the active enrollment
-    if (!existingEnrollment) {
-      await tx.enrollment.create({
-        data: {
-          studentId: updatedInvoice.studentId,
-          courseId: updatedInvoice.courseId,
-          status: 'ACTIVE',
-        },
-      });
-    }
+const paymentIPN = catchAsync(async (req: Request, res: Response) => {
+  const tranId = req.body?.tran_id as string;
+  const valId = req.body?.val_id as string | undefined;
+
+  const result = await PaymentServices.verifyAndCompletePayment(tranId, valId);
+
+  sendResponse(res, {
+    httpStatusCode: 200,
+    success: true,
+    message: 'IPN processed successfully',
+    data: result,
   });
-
-  // 2. Redirect user to your frontend success page
-  res.redirect(`http://localhost:3000/payments/success?transactionId=${tranId}`);
 });
 
 const paymentFail = catchAsync(async (req: Request, res: Response) => {
   const { tranId } = req.params as { tranId: string };
 
-  // 1. Update the Invoice status to FAILED in the database
-  await prisma.invoice.update({
-    where: {
-      transactionId: tranId,
-    },
-    data: {
-      status: 'FAILED', // Match your enum
-    },
-  });
+  await PaymentServices.markPaymentFailedOrCancelled(tranId, 'FAILED');
 
-  // 2. Redirect user to your frontend fail page
-  res.redirect(`http://localhost:3000/payments/fail?transactionId=${tranId}`);
+  res.redirect(`${envVars.FRONTEND_URL}/payments/fail?transactionId=${tranId}`);
 });
 
 const paymentCancel = catchAsync(async (req: Request, res: Response) => {
   const { tranId } = req.params as { tranId: string };
 
-  await prisma.invoice.update({
-    where: {
-      transactionId: tranId,
-    },
-    data: {
-      status: 'CANCELLED', // Match your enum
-    },
-  });
+  await PaymentServices.markPaymentFailedOrCancelled(tranId, 'CANCELLED');
 
-  // Redirect user back to home or cart
-  res.redirect(`http://localhost:3000/payments/cancel`);
+  res.redirect(`${envVars.FRONTEND_URL}/payments/cancel`);
 });
 
 export const PaymentControllers = {
@@ -152,6 +119,7 @@ export const PaymentControllers = {
   getAllPayments,
   initPayment,
   paymentSuccess,
+  paymentIPN,
   paymentFail,
   paymentCancel,
 };
