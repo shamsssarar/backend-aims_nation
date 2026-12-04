@@ -104,7 +104,19 @@ const getMyPayments = async (authUserId: string) => {
 const getAllPayments = async () => {
   return await prisma.invoice.findMany({
     include: {
-      student: { select: { user: true } },
+      student: {
+        select: {
+          id: true,
+          user: {
+            select: {
+              id: true,
+              name: true,
+              email: true,
+              image: true,
+            },
+          },
+        },
+      },
       course: { select: { title: true } },
     },
     orderBy: { createdAt: 'desc' },
@@ -119,7 +131,7 @@ const initPayment = async (authUserId: string, courseId: string) => {
   // 1. Get Student and Course Details
   const student = await prisma.student.findUnique({
     where: { userId: authUserId },
-    include: { user: true },
+    include: { user: { select: { name: true, email: true } } },
   });
   if (!student) throw new AppError(404, 'Student not found');
 

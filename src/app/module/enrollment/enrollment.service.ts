@@ -66,7 +66,19 @@ const createEnrollment = async (payload: { studentId: string; courseId: string }
         status: 'ACTIVE', // Ensure it is explicitly marked active
       },
       include: {
-        student: { select: { user: true } },
+        student: {
+          select: {
+            id: true,
+            user: {
+              select: {
+                id: true,
+                name: true,
+                email: true,
+                image: true,
+              },
+            },
+          },
+        },
         course: { select: { title: true, courseFee: true } },
       },
     });

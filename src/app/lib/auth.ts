@@ -1,13 +1,16 @@
-import { betterAuth, boolean } from 'better-auth';
+import { betterAuth } from 'better-auth';
+import { APIError } from 'better-auth/api';
 import { prismaAdapter } from 'better-auth/adapters/prisma';
 import { prisma } from './prisma.js'; // Your prisma client instance
+import { envVars } from '../config/env.js';
 import bcrypt from 'bcryptjs';
 
 export const auth = betterAuth({
   database: prismaAdapter(prisma, {
     provider: 'postgresql',
   }),
-  baseURL: process.env.BETTER_AUTH_URL as string, // Your backend URL
+  secret: envVars.BETTER_AUTH_SECRET,
+  baseURL: envVars.BETTER_AUTH_URL, // Your backend URL
   user: {
     additionalFields: {
       role: {
@@ -16,10 +19,16 @@ export const auth = betterAuth({
         defaultValue: 'STUDENT',
         input: false,
       },
+      deletedAt: {
+        type: 'date',
+        required: false,
+        input: false,
+      },
     },
   },
   emailAndPassword: {
     enabled: true,
+    requireEmailVerification: envVars.REQUIRE_EMAIL_VERIFICATION,
     password: {
       // 👈 Tell better-auth how to hash and verify using bcrypt
       hash: async (password) => {
@@ -32,10 +41,10 @@ export const auth = betterAuth({
   },
 
   trustedOrigins: [
-    process.env.FRONTEND_URL as string,
-    process.env.BETTER_AUTH_URL as string,
+    envVars.FRONTEND_URL,
+    envVars.BETTER_AUTH_URL,
     'https://aims-nation-frontend.vercel.app',
-    'http://localhost:3000'
+    ...(envVars.NODE_ENV !== 'production' ? ['http://localhost:3000'] : []),
   ].filter(Boolean), // Allow CORS for our frontend
 
   advanced: {
@@ -44,12 +53,16 @@ export const auth = betterAuth({
       secure: true,
     },
   },
-  socialProviders: {
-    google: {
-      clientId: process.env.GOOGLE_CLIENT_ID as string,
-      clientSecret: process.env.GOOGLE_CLIENT_SECRET as string,
-    },
-  },
+  ...(envVars.GOOGLE.GOOGLE_CLIENT_ID && envVars.GOOGLE.GOOGLE_CLIENT_SECRET
+    ? {
+        socialProviders: {
+          google: {
+            clientId: envVars.GOOGLE.GOOGLE_CLIENT_ID,
+            clientSecret: envVars.GOOGLE.GOOGLE_CLIENT_SECRET,
+          },
+        },
+      }
+    : {}),
 
   databaseHooks: {
     user: {
@@ -63,6 +76,22 @@ export const auth = betterAuth({
               // Add any default Student fields here if your schema requires them
             },
           });
+        },
+      },
+    },
+    session: {
+      create: {
+        before: async (session) => {
+          const dbUser = await prisma.user.findUnique({
+            where: { id: session.userId },
+            select: { deletedAt: true },
+          });
+          if (!dbUser || dbUser.deletedAt) {
+            throw new APIError('FORBIDDEN', {
+              message: 'This account has been deactivated.',
+            });
+          }
+          return { data: session };
         },
       },
     },

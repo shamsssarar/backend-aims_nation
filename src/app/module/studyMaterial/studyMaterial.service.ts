@@ -133,6 +133,7 @@ const uploadMaterial = async (
     where: {
       id: courseId,
       teacherId: teacher.id, // Now Prisma is perfectly happy to check this!
+      deletedAt: null,
     },
   });
 
@@ -152,7 +153,7 @@ const uploadMaterial = async (
     },
   });
 
-  return result;
+  return attachSignedMaterialUrls([result])[0];
 };
 
 export const StudyMaterialServices = {

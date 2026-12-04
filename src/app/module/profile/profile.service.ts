@@ -90,7 +90,21 @@ const getMyProfile = async (userId: string, role: string) => {
       },
     });
   } else if (role === 'ADMIN') {
-    return await prisma.admin.findUnique({ where: { userId }, include: { user: true } });
+    return await prisma.admin.findUnique({
+      where: { userId },
+      include: {
+        user: {
+          select: {
+            id: true,
+            name: true,
+            email: true,
+            emailVerified: true,
+            image: true,
+            role: true,
+          },
+        },
+      },
+    });
   }
   throw new AppError(400, 'Invalid user role');
 };

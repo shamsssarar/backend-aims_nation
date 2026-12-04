@@ -12,6 +12,11 @@ interface EnvConfig {
   BETTER_AUTH_URL: string;
   FRONTEND_URL: string;
   BACKEND_URL: string;
+  REQUIRE_EMAIL_VERIFICATION: boolean;
+  GOOGLE: {
+    GOOGLE_CLIENT_ID?: string | undefined;
+    GOOGLE_CLIENT_SECRET?: string | undefined;
+  };
   // ACCESS_TOKEN_SECRET: string;
   // REFRESH_TOKEN_SECRET: string;
   // ACCESS_TOKEN_EXPIRES_IN: string;
@@ -50,7 +55,8 @@ interface EnvConfig {
 const loadEnvVariables = (): EnvConfig => {
   const requireEnvVariable = [
     'NODE_ENV',
-    // not forcing PORT/DATABASE_URL/BETTER_AUTH_URL so deployment works with minimal env
+    'DATABASE_URL',
+    'BETTER_AUTH_SECRET',
   ];
 
   requireEnvVariable.forEach((variable) => {
@@ -63,10 +69,20 @@ const loadEnvVariables = (): EnvConfig => {
     }
   });
 
+  if (
+    process.env.NODE_ENV === 'production' &&
+    (process.env.BETTER_AUTH_SECRET?.length ?? 0) < 32
+  ) {
+    throw new AppError(
+      status.INTERNAL_SERVER_ERROR,
+      'BETTER_AUTH_SECRET must be at least 32 characters in production.'
+    );
+  }
+
   return {
     NODE_ENV: process.env.NODE_ENV as string,
     PORT: process.env.PORT || '3000',
-    DATABASE_URL: process.env.DATABASE_URL || '',
+    DATABASE_URL: process.env.DATABASE_URL as string,
     BETTER_AUTH_SECRET: process.env.BETTER_AUTH_SECRET as string,
     BETTER_AUTH_URL: process.env.BETTER_AUTH_URL || '',
     FRONTEND_URL: (process.env.FRONTEND_URL || 'http://localhost:3000').replace(/\/+$/, ''),
@@ -75,6 +91,11 @@ const loadEnvVariables = (): EnvConfig => {
       process.env.BETTER_AUTH_URL ||
       'http://localhost:5000'
     ).replace(/\/+$/, ''),
+    REQUIRE_EMAIL_VERIFICATION: process.env.REQUIRE_EMAIL_VERIFICATION === 'true',
+    GOOGLE: {
+      GOOGLE_CLIENT_ID: process.env.GOOGLE_CLIENT_ID,
+      GOOGLE_CLIENT_SECRET: process.env.GOOGLE_CLIENT_SECRET,
+    },
     // ACCESS_TOKEN_SECRET: process.env.ACCESS_TOKEN_SECRET as string,
     // REFRESH_TOKEN_SECRET: process.env.REFRESH_TOKEN_SECRET as string,
     // ACCESS_TOKEN_EXPIRES_IN: process.env.ACCESS_TOKEN_EXPIRES_IN as string,

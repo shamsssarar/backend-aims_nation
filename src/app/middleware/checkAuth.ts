@@ -15,6 +15,10 @@ const checkAuth = (requiredRoles: string[]) => {
       throw new AppError(401, 'You are not authorized to access this route');
     }
 
+    if ((session.user as any).deletedAt) {
+      throw new AppError(401, 'This account has been deactivated.');
+    }
+
     // 2. Check if the user's role matches the required roles
     // Note: Because 'role' is a custom field we added to the User model,
     // we check it here.

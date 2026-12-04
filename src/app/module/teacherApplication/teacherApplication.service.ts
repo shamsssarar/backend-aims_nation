@@ -1,6 +1,34 @@
+import { randomInt, randomUUID } from 'crypto';
 import AppError from '../../errorHelpers/AppError.js';
 import { prisma } from '../../lib/prisma.js';
 import bcrypt from 'bcryptjs';
+
+const generateSecureTempPassword = (length = 16): string => {
+  const upper = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
+  const lower = 'abcdefghijkmnopqrstuvwxyz';
+  const digits = '23456789';
+  const symbols = '!@#$%^&*';
+  const all = upper + lower + digits + symbols;
+
+  const chars = [
+    upper[randomInt(upper.length)]!,
+    lower[randomInt(lower.length)]!,
+    digits[randomInt(digits.length)]!,
+    symbols[randomInt(symbols.length)]!,
+  ];
+
+  for (let i = chars.length; i < length; i++) {
+    chars.push(all[randomInt(all.length)]!);
+  }
+
+  // Fisher-Yates shuffle using crypto.randomInt
+  for (let i = chars.length - 1; i > 0; i--) {
+    const j = randomInt(i + 1);
+    [chars[i], chars[j]] = [chars[j]!, chars[i]!];
+  }
+
+  return chars.join('');
+};
 
 // 1. PUBLIC: Submit a new application
 const submitApplication = async (payload: any) => {
@@ -62,9 +90,14 @@ const hireApplicant = async (applicationId: string, payload: { salary: number; b
     if (application.status === 'HIRED')
       throw new AppError(400, 'This applicant has already been hired!');
 
-    // 2. Generate a temporary password (e.g., AimsNation2026!)
-    const tempPassword = `AimsNation${new Date().getFullYear()}!`;
-    // ⚠️ In production, ensure you hash this password before saving it to your auth table!
+    // Prevent duplicate user crash if this email already has an account
+    const existingUser = await tx.user.findUnique({ where: { email: application.email } });
+    if (existingUser) {
+      throw new AppError(409, 'A user account with this email already exists.');
+    }
+
+    // 2. Generate a unique, cryptographically random temporary password
+    const tempPassword = generateSecureTempPassword(16);
     const saltRounds = 10;
     const hashedPassword = await bcrypt.hash(tempPassword, saltRounds);
     // 3. Create the Base User (Authentication)
@@ -73,13 +106,11 @@ const hireApplicant = async (applicationId: string, payload: { salary: number; b
         name: application.name,
         email: application.email,
         role: 'TEACHER', // Strictly locked to Teacher
-
-        // If your better-auth schema requires the password directly on the user table, add it here.
       },
     });
     await tx.account.create({
       data: {
-        id: crypto.randomUUID(),
+        id: randomUUID(),
         userId: newUser.id,
         accountId: application.email,
         password: hashedPassword,
@@ -110,6 +141,7 @@ const hireApplicant = async (applicationId: string, payload: { salary: number; b
       teacherName: newUser.name,
       email: newUser.email,
       temporaryPassword: tempPassword,
+      requiresPasswordReset: true,
       profile: newTeacherProfile,
     };
   });

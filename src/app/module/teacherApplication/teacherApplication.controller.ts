@@ -54,6 +54,7 @@ const hireApplicant = catchAsync(async (req: Request, res: Response) => {
 
   const result = await TeacherApplicationServices.hireApplicant(id as string, req.body);
 
+  res.setHeader('Cache-Control', 'no-store');
   sendResponse(res, {
     httpStatusCode: 200,
     success: true,
