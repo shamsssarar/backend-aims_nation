@@ -1,7 +1,9 @@
 // src/app/module/teacher/teacher.route.ts
 import express from 'express';
 import { TeacherController } from './teacher.controller.js';
-import checkAuth from '../../middleware/checkAuth.js'; // Adjust path to your checkAuth
+import checkAuth from '../../middleware/checkAuth.js';
+import { validateRequest } from '../../middleware/validateRequest.js';
+import { updateTeacherValidationSchema } from './teacher.validation.js';
 
 const router = express.Router();
 
@@ -17,6 +19,7 @@ router.get(
 router.patch(
   '/:id',
   checkAuth(['ADMIN']), // Only Admins can edit teacher profiles
+  validateRequest(updateTeacherValidationSchema),
   TeacherController.updateTeacher
 );
 

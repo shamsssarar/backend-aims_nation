@@ -69,11 +69,21 @@ const getApplicationById = async (id: string) => {
   });
 };
 
-// 3. ADMIN: Change status to REVIEWED or REJECTED
-const updateApplicationStatus = async (id: string, status: any) => {
-  // Ensure the application actually exists
+// 3. ADMIN: Change status to PENDING, REVIEWED, or REJECTED (HIRED must go through hireApplicant)
+const updateApplicationStatus = async (
+  id: string,
+  status: 'PENDING' | 'REVIEWED' | 'REJECTED'
+) => {
+  if ((status as string) === 'HIRED') {
+    throw new AppError(400, 'Use the hire endpoint to mark an applicant as HIRED.');
+  }
+
+  // Ensure the application actually exists and has not already been hired
   const application = await prisma.teacherApplication.findUnique({ where: { id } });
   if (!application) throw new AppError(404, 'Application not found');
+  if (application.status === 'HIRED') {
+    throw new AppError(400, 'Cannot change status of an already hired applicant.');
+  }
 
   const result = await prisma.teacherApplication.update({
     where: { id },
@@ -84,11 +94,19 @@ const updateApplicationStatus = async (id: string, status: any) => {
 
 const hireApplicant = async (applicationId: string, payload: { salary: number; bio?: string }) => {
   return await prisma.$transaction(async (tx) => {
-    // 1. Verify the application exists and isn't already processed
+    // 1. Verify the application exists and atomically claim HIRED status to prevent double-hire races
     const application = await tx.teacherApplication.findUnique({ where: { id: applicationId } });
     if (!application) throw new AppError(404, 'Application not found');
     if (application.status === 'HIRED')
       throw new AppError(400, 'This applicant has already been hired!');
+
+    const claimed = await tx.teacherApplication.updateMany({
+      where: { id: applicationId, status: { not: 'HIRED' } },
+      data: { status: 'HIRED' },
+    });
+    if (claimed.count === 0) {
+      throw new AppError(409, 'This applicant was already hired.');
+    }
 
     // Prevent duplicate user crash if this email already has an account
     const existingUser = await tx.user.findUnique({ where: { email: application.email } });
@@ -128,12 +146,6 @@ const hireApplicant = async (applicationId: string, payload: { salary: number; b
         bio: payload.bio || `Specialist in ${application.specialty}`,
         certifications: application.specialty,
       },
-    });
-
-    // 5. Update the Application Status
-    await tx.teacherApplication.update({
-      where: { id: applicationId },
-      data: { status: 'HIRED' },
     });
 
     // Return the data so the Admin dashboard can show the temporary password to you

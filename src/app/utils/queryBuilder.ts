@@ -53,36 +53,19 @@ export class QueryBuilder<
       const searchConditions: Record<string, unknown>[] = searchableFields.map((field) => {
         if (field.includes('.')) {
           const parts = field.split('.');
+          const stringFilter: PrismaStringFilter = {
+            contains: searchTerm,
+            mode: 'insensitive' as const,
+          };
 
-          if (parts.length === 2) {
-            // 👉 FIXED: Explicit tuple typing
-            const [relation, nestedField] = parts as [string, string];
-            const stringFilter: PrismaStringFilter = {
-              contains: searchTerm,
-              mode: 'insensitive' as const,
-            };
-            return {
-              [relation]: {
-                [nestedField]: stringFilter,
-              },
-            };
-          } else if (parts.length === 3) {
-            // 👉 FIXED: Explicit tuple typing
-            const [relation, nestedRelation, nestedField] = parts as [string, string, string];
-            const stringFilter: PrismaStringFilter = {
-              contains: searchTerm,
-              mode: 'insensitive' as const,
-            };
-            return {
-              [relation]: {
-                some: {
-                  [nestedRelation]: {
-                    [nestedField]: stringFilter,
-                  },
-                },
-              },
-            };
+          // Build nested to-one relation filter (e.g. 'student.user.name' -> { student: { user: { name: ... } } })
+          let nestedCondition: Record<string, unknown> = {
+            [parts[parts.length - 1] as string]: stringFilter,
+          };
+          for (let i = parts.length - 2; i >= 0; i--) {
+            nestedCondition = { [parts[i] as string]: nestedCondition };
           }
+          return nestedCondition;
         }
 
         // direct field
@@ -194,8 +177,8 @@ export class QueryBuilder<
     return this;
   }
 
-  sort(): this {
-    const sortBy = this.queryParams.sortBy || 'createdAt';
+  sort(defaultSortBy = 'createdAt'): this {
+    const sortBy = this.queryParams.sortBy || defaultSortBy;
     const sortOrder = this.queryParams.sortOrder === 'asc' ? 'asc' : 'desc';
 
     this.sortBy = sortBy;
@@ -218,6 +201,18 @@ export class QueryBuilder<
         [sortBy]: sortOrder,
       };
     }
+    return this;
+  }
+
+  where(conditions: Record<string, unknown>): this {
+    this.query.where = {
+      ...(this.query.where as Record<string, unknown>),
+      ...conditions,
+    };
+    this.countQuery.where = {
+      ...(this.countQuery.where as Record<string, unknown>),
+      ...conditions,
+    };
     return this;
   }
 

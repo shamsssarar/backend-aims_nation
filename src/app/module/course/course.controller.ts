@@ -54,15 +54,16 @@ const getPublicCourseSummary = catchAsync(async (req: Request, res: Response) =>
 });
 
 const getCourseRoster = catchAsync(async (req: Request, res: Response) => {
-  // 1. Grab the Teacher's ID from the Auth Middleware
-  // (Depending on your JWT payload, this might be req.user.id or req.user.userId)
-  const userId = (req as any).user.id;
+  const authUser = {
+    id: req.user?.id as string,
+    role: (req.user as any)?.role as string | undefined,
+  };
 
   // 2. Grab the Course ID from the URL parameters (e.g., /api/v1/courses/:courseId/roster)
   const { courseId } = req.params;
 
-  // 3. Hand off to the Service we just built
-  const result = await CourseServices.getCourseRoster(userId, courseId as string);
+  // 3. Hand off to the Service (allows ADMIN for any course, TEACHER for assigned courses)
+  const result = await CourseServices.getCourseRoster(authUser, courseId as string);
 
   // 4. Send the perfectly formatted array back to the frontend
   res.status(200).json({

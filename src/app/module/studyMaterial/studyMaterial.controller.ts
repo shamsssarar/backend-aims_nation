@@ -4,7 +4,11 @@ import { StudyMaterialServices } from './studyMaterial.service.js';
 import { catchAsync } from '../../shared/catchAsync.js';
 import { sendResponse } from '../../shared/sendRespose.js';
 import AppError from '../../errorHelpers/AppError.js';
-import { uploadFileToCloudinary } from '../../utils/cloudinary.js';
+import {
+  deleteFileFromCloudinary,
+  uploadFileToCloudinary,
+} from '../../utils/cloudinary.js';
+import { assertStaffCourseAccess } from '../../utils/assertCourseAccess.js';
 
 const getMaterialsForCourse = catchAsync(async (req: Request, res: Response) => {
   const authUserId = req.user?.id as string;
@@ -59,6 +63,13 @@ const uploadMaterial = catchAsync(async (req: Request, res: Response) => {
   if (!courseId) {
     throw new AppError(400, 'Course ID is required.');
   }
+
+  // Verify course ownership BEFORE uploading to Cloudinary so rejected requests don't orphan files
+  await assertStaffCourseAccess(
+    { id: userId, role: (req.user as any)?.role as string | undefined },
+    courseId
+  );
+
   const cloudinaryResult = await uploadFileToCloudinary(file.buffer, file.originalname, {
     isPrivate: true,
   });
@@ -70,7 +81,20 @@ const uploadMaterial = catchAsync(async (req: Request, res: Response) => {
     cloudinaryPublicId: (cloudinaryResult as any).public_id,
   };
 
-  const result = await StudyMaterialServices.uploadMaterial(userId, courseId, payload);
+  let result;
+  try {
+    result = await StudyMaterialServices.uploadMaterial(userId, courseId, payload);
+  } catch (error) {
+    // Roll back Cloudinary upload if DB persistence fails
+    if (payload.cloudinaryPublicId) {
+      await deleteFileFromCloudinary(payload.cloudinaryPublicId, { isPrivate: true }).catch(
+        (cleanupErr) => {
+          console.warn('Failed to clean up orphaned Cloudinary material:', cleanupErr);
+        }
+      );
+    }
+    throw error;
+  }
 
   res.status(201).json({
     success: true,

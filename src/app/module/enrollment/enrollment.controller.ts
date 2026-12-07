@@ -17,14 +17,14 @@ const createEnrollment = catchAsync(async (req: Request, res: Response) => {
 });
 
 const getAllEnrollments = catchAsync(async (req: Request, res: Response) => {
-  const query = { ...req.query };
-
-  // 👉 2. Inject the logged-in student's ID into the query object.
-  // The QueryBuilder's .filter() method will automatically catch this!
-  if (req.user?.id) {
-    query.studentId = req.user.id;
-  }
-  const result = await EnrollmentServices.getAllEnrollments(query as IQueryParams);
+  const authUser = {
+    id: req.user?.id as string,
+    role: (req.user as any)?.role as string | undefined,
+  };
+  const result = await EnrollmentServices.getAllEnrollments(
+    req.query as IQueryParams,
+    authUser
+  );
 
   sendResponse(res, {
     httpStatusCode: 200,

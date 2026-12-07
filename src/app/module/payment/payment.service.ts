@@ -3,6 +3,7 @@ import { envVars } from '../../config/env.js';
 import AppError from '../../errorHelpers/AppError.js';
 import { prisma } from '../../lib/prisma.js';
 import SSLCommerzPayment from 'sslcommerz-lts';
+import { assertCourseHasCapacity } from '../../utils/assertCourseCapacity.js';
 
 // 1. Student requests to join a course
 // Notice I renamed the parameter to authUserId to make it obvious!
@@ -36,9 +37,11 @@ const createPendingPayment = async (
   if (existingPayment)
     throw new AppError(400, 'You already have a pending request for this course.');
 
-  // 4. Get the real course fee from the database
-  const course = await prisma.course.findUnique({ where: { id: courseId } });
+  // 4. Get the real course fee from the database & verify remaining capacity
+  const course = await prisma.course.findFirst({ where: { id: courseId, deletedAt: null } });
   if (!course) throw new AppError(404, 'Course not found.');
+
+  await assertCourseHasCapacity(prisma, course.id);
 
   // 5. Create the PENDING invoice using the correct Profile ID
   const result = await prisma.invoice.create({
@@ -57,27 +60,53 @@ const createPendingPayment = async (
 const confirmPaymentAndEnroll = async (paymentId: string) => {
   // A transaction ensures both actions succeed, or neither do.
   return await prisma.$transaction(async (tx) => {
-    // A. Find the invoice
+    // A. Find the invoice and enforce PENDING -> PAID transition only
     const payment = await tx.invoice.findUnique({ where: { id: paymentId } });
     if (!payment) throw new AppError(404, 'Invoice not found');
-    if (payment.status === 'PAID') throw new AppError(400, 'Invoice is already paid');
+    if (payment.status !== 'PENDING') {
+      throw new AppError(400, `Cannot confirm invoice in ${payment.status} state.`);
+    }
 
-    // B. Mark invoice as PAID
-    const updatedInvoice = await tx.invoice.update({
-      where: { id: paymentId },
+    // B. Atomic conditional update: only PENDING -> PAID succeeds
+    const updated = await tx.invoice.updateMany({
+      where: { id: paymentId, status: 'PENDING' },
       data: { status: 'PAID', paymentDate: new Date() },
     });
 
-    // C. Automatically officially enroll the student!
-    await tx.enrollment.create({
-      data: {
-        studentId: payment.studentId,
-        courseId: payment.courseId,
-        status: 'ACTIVE',
+    if (updated.count === 0) {
+      throw new AppError(409, 'Invoice was already processed.');
+    }
+
+    // C. Check existing enrollment & enforce capacity if occupying a new active seat
+    const existingEnrollment = await tx.enrollment.findUnique({
+      where: {
+        studentId_courseId: {
+          studentId: payment.studentId,
+          courseId: payment.courseId,
+        },
       },
     });
 
-    return updatedInvoice;
+    if (!existingEnrollment || existingEnrollment.status !== 'ACTIVE') {
+      await assertCourseHasCapacity(tx, payment.courseId, { lockRow: true });
+    }
+
+    if (!existingEnrollment) {
+      await tx.enrollment.create({
+        data: {
+          studentId: payment.studentId,
+          courseId: payment.courseId,
+          status: 'ACTIVE',
+        },
+      });
+    } else if (existingEnrollment.status !== 'ACTIVE') {
+      await tx.enrollment.update({
+        where: { id: existingEnrollment.id },
+        data: { status: 'ACTIVE' },
+      });
+    }
+
+    return await tx.invoice.findUnique({ where: { id: paymentId } });
   });
 };
 
@@ -151,18 +180,49 @@ const initPayment = async (authUserId: string, courseId: string) => {
     throw new AppError(400, 'Student is already enrolled in this course.');
   }
 
+  // Verify the course still has available seats before opening checkout
+  await assertCourseHasCapacity(prisma, course.id);
+
   // 2. Generate an unguessable Transaction ID (128-bit cryptographic random hex)
   const tran_id = `AIMS_${randomBytes(16).toString('hex')}`;
 
-  // 3. Save PENDING payment to Database
-  await prisma.invoice.create({
-    data: {
-      studentId: student.id,
-      courseId: course.id,
-      amount: course.courseFee,
-      transactionId: tran_id,
-      status: 'PENDING',
-    },
+  // 3. Prevent unbounded PENDING invoices & check for pending manual approval
+  const invoice = await prisma.$transaction(async (tx) => {
+    const pendingManualInvoice = await tx.invoice.findFirst({
+      where: {
+        studentId: student.id,
+        courseId: course.id,
+        status: 'PENDING',
+        paymentMethod: { not: null },
+      },
+    });
+
+    if (pendingManualInvoice) {
+      throw new AppError(400, 'You already have a pending payment request for this course.');
+    }
+
+    // Expire any abandoned SSLCommerz PENDING attempts for this student + course
+    await tx.invoice.updateMany({
+      where: {
+        studentId: student.id,
+        courseId: course.id,
+        status: 'PENDING',
+        paymentMethod: null,
+      },
+      data: {
+        status: 'CANCELLED',
+      },
+    });
+
+    return await tx.invoice.create({
+      data: {
+        studentId: student.id,
+        courseId: course.id,
+        amount: course.courseFee,
+        transactionId: tran_id,
+        status: 'PENDING',
+      },
+    });
   });
 
   // 4. Construct SSLCommerz Payload
@@ -191,7 +251,7 @@ const initPayment = async (authUserId: string, courseId: string) => {
     cus_phone: student.contactNo || '01700000000',
   };
 
-  // 5. Initialize with SSLCommerz
+  // 5. Initialize with SSLCommerz; mark invoice FAILED if gateway init fails
   const sslcz = new SSLCommerzPayment(store_id, store_passwd, is_live);
 
   try {
@@ -200,10 +260,17 @@ const initPayment = async (authUserId: string, courseId: string) => {
     // If successful, SSLCommerz gives us a URL to redirect the user to.
     if (apiResponse?.GatewayPageURL) {
       return { url: apiResponse.GatewayPageURL };
-    } else {
-      throw new AppError(500, 'Failed to generate SSLCommerz gateway URL');
     }
+    throw new AppError(500, 'Failed to generate SSLCommerz gateway URL');
   } catch (error) {
+    await prisma.invoice.updateMany({
+      where: { id: invoice.id, status: 'PENDING' },
+      data: { status: 'FAILED' },
+    });
+
+    if (error instanceof AppError) {
+      throw error;
+    }
     throw new AppError(500, 'SSLCommerz Initialization Error');
   }
 };
@@ -276,6 +343,11 @@ const verifyAndCompletePayment = async (tranId: string, valId?: string) => {
         },
       },
     });
+
+    // Enforce capacity atomically (with Course row lock); if full, transaction rolls back
+    if (!existingEnrollment || existingEnrollment.status !== 'ACTIVE') {
+      await assertCourseHasCapacity(tx, invoice.courseId, { lockRow: true });
+    }
 
     if (!existingEnrollment) {
       await tx.enrollment.create({

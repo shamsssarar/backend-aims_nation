@@ -7,12 +7,13 @@ const getMyClasses = async (userId: string) => {
   const teacherProfile = await prisma.teacher.findUnique({
     where: { userId },
     include: {
-      // 2. Fetch the courses assigned to this specific teacher
+      // 2. Fetch the active (non-deleted) courses assigned to this specific teacher
       courses: {
+        where: { deletedAt: null },
         include: {
-          // 3. Count how many students are enrolled in each class
+          // 3. Count how many active students are enrolled in each class
           _count: {
-            select: { enrollments: true },
+            select: { enrollments: { where: { status: 'ACTIVE' } } },
           },
         },
         orderBy: {
@@ -55,12 +56,15 @@ const getAllTeachers = async () => {
 
 const updateTeacher = async (
   id: string,
-  // We'll let the Admin update Salary, Bio, and Contact Number
   payload: Partial<{ salary?: number; contactNo?: string }>
 ) => {
+  const data: Partial<{ salary: number; contactNo: string }> = {};
+  if (payload.salary !== undefined) data.salary = payload.salary;
+  if (payload.contactNo !== undefined) data.contactNo = payload.contactNo;
+
   const result = await prisma.teacher.update({
     where: { id },
-    data: payload,
+    data,
   });
   return result;
 };

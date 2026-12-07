@@ -1,61 +1,64 @@
-import { Course } from '../../../generated/prisma/client.js';
+import { Course } from '@prisma/client';
 import AppError from '../../errorHelpers/AppError.js';
 import { IQueryParams, IQueryResult } from '../../interfaces/query.interface.js';
 import { prisma } from '../../lib/prisma.js';
 import { QueryBuilder } from '../../utils/queryBuilder.js';
-
-// 👉 BACKEND: course.service.ts (or wherever createCourse lives)
+import { assertStaffCourseAccess, CourseAccessUser } from '../../utils/assertCourseAccess.js';
 
 const createCourse = async (payload: {
   title: string;
   description?: string;
   courseFee: number;
   maxCapacity?: number;
-  teacherApplicantId: string; // The ID sent from your frontend dropdown
+  teacherApplicantId?: string;
 }) => {
-  // 🕵️ STEP 1: Find the original job application to get their email
-  const application = await prisma.teacherApplication.findUnique({
-    where: { id: payload.teacherApplicantId },
-  });
+  let teacherId: string | null = null;
+  let teacherApplicantId: string | null = null;
 
-  if (!application) {
-    throw new AppError(404, 'Teacher application not found.');
+  if (payload.teacherApplicantId) {
+    // 1. Find the original job application to get their email
+    const application = await prisma.teacherApplication.findUnique({
+      where: { id: payload.teacherApplicantId },
+    });
+
+    if (!application) {
+      throw new AppError(404, 'Teacher application not found.');
+    }
+
+    // 2. Find the User account that was created when they were hired
+    const user = await prisma.user.findUnique({
+      where: { email: application.email },
+    });
+
+    if (!user) {
+      throw new AppError(
+        404,
+        'User account for this teacher not found. Did the hiring process finish?'
+      );
+    }
+
+    // 3. Find their official Teacher Profile connected to that User account
+    const teacherProfile = await prisma.teacher.findUnique({
+      where: { userId: user.id },
+    });
+
+    if (!teacherProfile) {
+      throw new AppError(404, 'Teacher profile not found.');
+    }
+
+    teacherApplicantId = payload.teacherApplicantId;
+    teacherId = teacherProfile.id;
   }
 
-  // 🕵️ STEP 2: Find the User account that was created when they were hired
-  const user = await prisma.user.findUnique({
-    where: { email: application.email },
-  });
-
-  if (!user) {
-    throw new AppError(
-      404,
-      'User account for this teacher not found. Did the hiring process finish?'
-    );
-  }
-
-  // 🕵️ STEP 3: Find their official Teacher Profile connected to that User account
-  const teacherProfile = await prisma.teacher.findUnique({
-    where: { userId: user.id },
-  });
-
-  if (!teacherProfile) {
-    throw new AppError(404, 'Teacher profile not found.');
-  }
-
-  // 🚀 STEP 4: Create the Course using the REAL Teacher ID!
+  // 4. Create the Course (with or without an assigned teacher)
   const result = await prisma.course.create({
     data: {
       title: payload.title,
-      description: payload.description ?? null, // Handle optional description
+      description: payload.description ?? null,
       courseFee: payload.courseFee,
       maxCapacity: payload.maxCapacity ?? 20,
-
-      // We save the applicant ID just so the Admin table can easily show their name
-      teacherApplicantId: payload.teacherApplicantId,
-
-      // 👉 THIS IS THE MAGIC KEY: We link the course to their actual Teacher Profile!
-      teacherId: teacherProfile.id,
+      teacherApplicantId,
+      teacherId,
     },
   });
 
@@ -74,6 +77,7 @@ const getAllCourses = async (query: IQueryParams): Promise<IQueryResult<Course>>
 
   // 👉 3. Chain the methods and execute
   const result = await courseQuery
+    .where({ deletedAt: null })
     .search()
     .filter()
     .sort()
@@ -84,11 +88,13 @@ const getAllCourses = async (query: IQueryParams): Promise<IQueryResult<Course>>
   return result; // This now returns { data: [...], meta: { page, limit, total } }
 };
 
-const getCourseById = async (id: string): Promise<Course | null> => {
-  const result = await prisma.course.findUnique({
-    where: { id },
-    // Later, you can easily add `include: { batches: true }` here to see classes assigned to this course
+const getCourseById = async (id: string): Promise<Course> => {
+  const result = await prisma.course.findFirst({
+    where: { id, deletedAt: null },
   });
+  if (!result) {
+    throw new AppError(404, 'Course not found');
+  }
   return result;
 };
 
@@ -135,16 +141,48 @@ const getPublicSummary = async (courseId: string) => {
 
 const updateCourse = async (
   id: string,
-  payload: Partial<{ title: string; description?: string; courseFee: number }>
+  payload: Partial<{
+    title: string;
+    description?: string;
+    courseFee: number;
+    maxCapacity?: number;
+  }>
 ): Promise<Course> => {
+  const existing = await prisma.course.findFirst({
+    where: { id, deletedAt: null },
+    select: { id: true },
+  });
+  if (!existing) {
+    throw new AppError(404, 'Course not found');
+  }
+
+  const data: Partial<{
+    title: string;
+    description: string;
+    courseFee: number;
+    maxCapacity: number;
+  }> = {};
+  if (payload.title !== undefined) data.title = payload.title;
+  if (payload.description !== undefined) data.description = payload.description;
+  if (payload.courseFee !== undefined) data.courseFee = payload.courseFee;
+  if (payload.maxCapacity !== undefined) data.maxCapacity = payload.maxCapacity;
+
   const result = await prisma.course.update({
     where: { id },
-    data: payload,
+    data,
   });
   return result;
 };
 
 const deleteCourse = async (id: string): Promise<Course> => {
+  const existing = await prisma.course.findFirst({
+    where: { id, deletedAt: null },
+    select: { id: true },
+  });
+  if (!existing) {
+    throw new AppError(404, 'Course not found');
+  }
+
   // SOFT DELETE: We update the deletedAt field instead of actually deleting the row
   const result = await prisma.course.update({
     where: { id },
@@ -155,20 +193,14 @@ const deleteCourse = async (id: string): Promise<Course> => {
   return result;
 };
 
-const getCourseRoster = async (teacherUserId: string, courseId: string) => {
-  // 1. Security Check: Find the Teacher's profile
-  const teacher = await prisma.teacher.findUnique({
-    where: { userId: teacherUserId },
-  });
-
-  if (!teacher) throw new AppError(404, 'Teacher profile not found.');
+const getCourseRoster = async (authUser: CourseAccessUser, courseId: string) => {
+  // 1. Security Check: Allow ADMIN for any course, TEACHER only for assigned active courses
+  await assertStaffCourseAccess(authUser, courseId);
 
   // 2. The Deep Query: Get Enrollments + Student + User + Latest Report
   const enrollments = await prisma.enrollment.findMany({
     where: {
       courseId: courseId,
-      // Security: Ensure this teacher actually owns the course!
-      course: { teacherId: teacher.id },
       status: 'ACTIVE', // Only fetch active students (based on your EnrollmentStatus enum)
     },
     include: {

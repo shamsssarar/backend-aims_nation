@@ -1,7 +1,15 @@
-import { CloudinaryStorage } from 'multer-storage-cloudinary';
 import AppError from '../../errorHelpers/AppError.js';
 import { prisma } from '../../lib/prisma.js';
-import { uploadFileToCloudinary } from '../../utils/cloudinary.js';
+import {
+  deleteFileFromCloudinary,
+  uploadFileToCloudinary,
+} from '../../utils/cloudinary.js';
+
+const extractCloudinaryPublicId = (url?: string | null): string | null => {
+  if (!url) return null;
+  const match = url.match(/\/upload\/(?:v\d+\/)?(aims_nation_materials\/.+?)(?:\.[a-z0-9]+)?(?:\?.*)?$/i);
+  return match?.[1] ?? null;
+};
 
 const createStudentProfile = async (userId: string, payload: any) => {
   // 1. Verify the User exists and is actually a STUDENT
@@ -10,23 +18,29 @@ const createStudentProfile = async (userId: string, payload: any) => {
   if (user.role !== 'STUDENT')
     throw new AppError(403, 'Only students can create a student profile');
 
-  // 2. Prevent duplicate profiles
+  // 2. Reject only if onboarding was already completed (ignore blank signup placeholder)
   const existingProfile = await prisma.student.findUnique({
     where: { userId },
   });
-  if (existingProfile) {
+  if (existingProfile?.schoolGrade) {
     throw new AppError(400, 'You have already completed your profile setup.');
   }
 
-  // 3. Create the 1-to-1 Profile Link
-  const result = await prisma.student.create({
-    data: {
+  const profileData = {
+    contactNo: payload.contactNo ?? null,
+    schoolGrade: payload.schoolGrade,
+    address: payload.address ?? null,
+    dateOfBirth: payload.dateOfBirth ? new Date(payload.dateOfBirth) : null,
+  };
+
+  // 3. Upsert the 1-to-1 Profile Link (completes the signup placeholder or creates if missing)
+  const result = await prisma.student.upsert({
+    where: { userId },
+    create: {
       userId,
-      contactNo: payload.contactNo,
-      schoolGrade: payload.schoolGrade,
-      address: payload.address,
-      dateOfBirth: payload.dateOfBirth ? new Date(payload.dateOfBirth) : null,
+      ...profileData,
     },
+    update: profileData,
     // Include the base user data so the frontend gets the full picture back
     include: {
       user: { select: { id: true, name: true, email: true } },
@@ -77,12 +91,13 @@ const getMyProfile = async (userId: string, role: string) => {
         },
         // ✅ RIGHT: Put _count inside the select!
         courses: {
+          where: { deletedAt: null },
           select: {
             title: true,
             description: true,
             _count: {
               select: {
-                enrollments: true,
+                enrollments: { where: { status: 'ACTIVE' } },
               },
             },
           },
@@ -110,23 +125,45 @@ const getMyProfile = async (userId: string, role: string) => {
 };
 
 const updateProfileImage = async (userId: string, file: any) => {
-  // 1. Upload to Cloudinary
-  // Note: Depending on your exact Cloudinary setup, you might upload
-  // a buffer, a temp file path, or use a stream.
+  // 1. Capture previous avatar URL so we can clean it up after DB update succeeds
+  const existingUser = await prisma.user.findUnique({
+    where: { id: userId },
+    select: { image: true },
+  });
+
+  // 2. Upload new avatar to Cloudinary
   const uploadedImage = await uploadFileToCloudinary(file.buffer, file.originalname);
 
-  // 2. Update the user in Prisma
-  const updatedUser = await prisma.user.update({
-    where: { id: userId },
-    data: {
-      image: uploadedImage.secure_url,
-    },
-    select: {
-      id: true,
-      name: true,
-      image: true,
-    },
-  });
+  // 3. Update the user in Prisma; roll back the new upload if DB write fails
+  let updatedUser;
+  try {
+    updatedUser = await prisma.user.update({
+      where: { id: userId },
+      data: {
+        image: uploadedImage.secure_url,
+      },
+      select: {
+        id: true,
+        name: true,
+        image: true,
+      },
+    });
+  } catch (error) {
+    if (uploadedImage.public_id) {
+      await deleteFileFromCloudinary(uploadedImage.public_id).catch((cleanupErr) => {
+        console.warn('Failed to clean up orphaned profile image:', cleanupErr);
+      });
+    }
+    throw error;
+  }
+
+  // 4. Best-effort cleanup of replaced Cloudinary avatar
+  const oldPublicId = extractCloudinaryPublicId(existingUser?.image);
+  if (oldPublicId && oldPublicId !== uploadedImage.public_id) {
+    await deleteFileFromCloudinary(oldPublicId).catch((cleanupErr) => {
+      console.warn('Failed to delete previous profile image from Cloudinary:', cleanupErr);
+    });
+  }
 
   return updatedUser;
 };

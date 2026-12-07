@@ -31,9 +31,21 @@ jest.mock('../../lib/prisma.js', () => {
   const client: any = {
     student: { findUnique: jest.fn() },
     course: { findFirst: jest.fn() },
-    enrollment: { findFirst: jest.fn(), findUnique: jest.fn(), create: jest.fn(), update: jest.fn() },
-    invoice: { create: jest.fn(), findUnique: jest.fn(), updateMany: jest.fn() },
+    enrollment: {
+      findFirst: jest.fn(),
+      findUnique: jest.fn(),
+      count: jest.fn(),
+      create: jest.fn(),
+      update: jest.fn(),
+    },
+    invoice: {
+      create: jest.fn(),
+      findFirst: jest.fn(),
+      findUnique: jest.fn(),
+      updateMany: jest.fn(),
+    },
     $transaction: jest.fn(),
+    $queryRaw: jest.fn(),
   };
   return { prisma: client };
 });
@@ -54,9 +66,16 @@ jest.mock('sslcommerz-lts', () => {
 const db = prisma as unknown as {
   student: { findUnique: MockFn };
   course: { findFirst: MockFn };
-  enrollment: { findFirst: MockFn; findUnique: MockFn; create: MockFn; update: MockFn };
-  invoice: { create: MockFn; findUnique: MockFn; updateMany: MockFn };
+  enrollment: {
+    findFirst: MockFn;
+    findUnique: MockFn;
+    count: MockFn;
+    create: MockFn;
+    update: MockFn;
+  };
+  invoice: { create: MockFn; findFirst: MockFn; findUnique: MockFn; updateMany: MockFn };
   $transaction: MockFn;
+  $queryRaw: MockFn;
 };
 
 const sslcz = (SSLCommerzPayment as unknown as { __instance: { init: MockFn; validate: MockFn } })
@@ -92,17 +111,22 @@ beforeEach(() => {
     db.course.findFirst,
     db.enrollment.findFirst,
     db.enrollment.findUnique,
+    db.enrollment.count,
     db.enrollment.create,
     db.enrollment.update,
     db.invoice.create,
+    db.invoice.findFirst,
     db.invoice.findUnique,
     db.invoice.updateMany,
     db.$transaction,
+    db.$queryRaw,
     sslcz.init,
     sslcz.validate,
   ].forEach((fn) => fn.mockReset());
 
   db.$transaction.mockImplementation(async (cb: AnyFn) => cb(db));
+  db.$queryRaw.mockResolvedValue([{ id: 'course_1', maxCapacity: 20, deletedAt: null }]);
+  db.enrollment.count.mockResolvedValue(0);
 });
 
 // ---------------------------------------------------------------------------
@@ -132,6 +156,123 @@ describe('PaymentServices.initPayment', () => {
     // Nothing may be created or sent to the gateway.
     expect(db.invoice.create).not.toHaveBeenCalled();
     expect(sslcz.init).not.toHaveBeenCalled();
+  });
+
+  it('rejects with 409 when the course has reached maxCapacity', async () => {
+    db.student.findUnique.mockResolvedValue({
+      id: 'student_1',
+      contactNo: null,
+      user: { name: 'Test Student', email: 'student@example.com' },
+    });
+    db.course.findFirst.mockResolvedValue({
+      id: 'course_full',
+      title: 'Full Course',
+      courseFee: 5000,
+      maxCapacity: 20,
+      deletedAt: null,
+    });
+    db.enrollment.findFirst.mockResolvedValue(null);
+    db.enrollment.count.mockResolvedValue(20);
+
+    const result = PaymentServices.initPayment('user_1', 'course_full');
+
+    await expect(result).rejects.toBeInstanceOf(AppError);
+    await expect(result).rejects.toMatchObject({
+      statusCode: 409,
+      message: 'Course has reached maximum capacity.',
+    });
+
+    expect(db.invoice.create).not.toHaveBeenCalled();
+    expect(sslcz.init).not.toHaveBeenCalled();
+  });
+
+  it('cancels stale SSLCommerz PENDING invoices before creating a new one (M6)', async () => {
+    db.student.findUnique.mockResolvedValue({
+      id: 'student_1',
+      contactNo: '01712345678',
+      user: { name: 'Test Student', email: 'student@example.com' },
+    });
+    db.course.findFirst.mockResolvedValue({
+      id: 'course_1',
+      title: 'Math 101',
+      courseFee: 5000,
+      maxCapacity: 20,
+      deletedAt: null,
+    });
+    db.enrollment.findFirst.mockResolvedValue(null);
+    db.invoice.findFirst.mockResolvedValue(null);
+    db.invoice.updateMany.mockResolvedValue({ count: 2 });
+    db.invoice.create.mockResolvedValue({ id: 'inv_new' });
+    sslcz.init.mockResolvedValue({ GatewayPageURL: 'https://sandbox.sslcommerz.com/pay/123' });
+
+    const result = await PaymentServices.initPayment('user_1', 'course_1');
+
+    expect(result).toEqual({ url: 'https://sandbox.sslcommerz.com/pay/123' });
+    expect(db.invoice.updateMany).toHaveBeenCalledWith({
+      where: {
+        studentId: 'student_1',
+        courseId: 'course_1',
+        status: 'PENDING',
+        paymentMethod: null,
+      },
+      data: { status: 'CANCELLED' },
+    });
+    expect(db.invoice.create).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejects with 400 if a manual PENDING payment request already exists (M6)', async () => {
+    db.student.findUnique.mockResolvedValue({
+      id: 'student_1',
+      contactNo: null,
+      user: { name: 'Test Student', email: 'student@example.com' },
+    });
+    db.course.findFirst.mockResolvedValue({
+      id: 'course_1',
+      title: 'Math 101',
+      courseFee: 5000,
+      maxCapacity: 20,
+      deletedAt: null,
+    });
+    db.enrollment.findFirst.mockResolvedValue(null);
+    db.invoice.findFirst.mockResolvedValue({ id: 'inv_manual', paymentMethod: 'bKash' });
+
+    await expect(PaymentServices.initPayment('user_1', 'course_1')).rejects.toMatchObject({
+      statusCode: 400,
+      message: 'You already have a pending payment request for this course.',
+    });
+
+    expect(db.invoice.create).not.toHaveBeenCalled();
+    expect(sslcz.init).not.toHaveBeenCalled();
+  });
+
+  it('marks the newly created PENDING invoice FAILED if sslcz.init throws or omits GatewayPageURL (M6)', async () => {
+    db.student.findUnique.mockResolvedValue({
+      id: 'student_1',
+      contactNo: null,
+      user: { name: 'Test Student', email: 'student@example.com' },
+    });
+    db.course.findFirst.mockResolvedValue({
+      id: 'course_1',
+      title: 'Math 101',
+      courseFee: 5000,
+      maxCapacity: 20,
+      deletedAt: null,
+    });
+    db.enrollment.findFirst.mockResolvedValue(null);
+    db.invoice.findFirst.mockResolvedValue(null);
+    db.invoice.updateMany.mockResolvedValue({ count: 1 });
+    db.invoice.create.mockResolvedValue({ id: 'inv_orphan' });
+    sslcz.init.mockRejectedValue(new Error('Gateway timeout'));
+
+    await expect(PaymentServices.initPayment('user_1', 'course_1')).rejects.toMatchObject({
+      statusCode: 500,
+      message: 'SSLCommerz Initialization Error',
+    });
+
+    expect(db.invoice.updateMany).toHaveBeenLastCalledWith({
+      where: { id: 'inv_orphan', status: 'PENDING' },
+      data: { status: 'FAILED' },
+    });
   });
 });
 
@@ -243,6 +384,24 @@ describe('PaymentServices.verifyAndCompletePayment - idempotency', () => {
     expect(db.enrollment.findUnique).not.toHaveBeenCalled();
     expect(db.enrollment.create).not.toHaveBeenCalled();
   });
+
+  it('rejects with 409 inside the transaction if the last seat was taken concurrently', async () => {
+    db.invoice.findUnique.mockResolvedValue(pendingInvoice);
+    sslcz.validate.mockResolvedValue(validGatewayResponse);
+    db.invoice.updateMany.mockResolvedValue({ count: 1 });
+    db.enrollment.findUnique.mockResolvedValue(null);
+    db.$queryRaw.mockResolvedValue([{ id: 'course_1', maxCapacity: 20, deletedAt: null }]);
+    db.enrollment.count.mockResolvedValue(20);
+
+    const result = PaymentServices.verifyAndCompletePayment(TRAN_ID, 'val_123');
+
+    await expect(result).rejects.toBeInstanceOf(AppError);
+    await expect(result).rejects.toMatchObject({
+      statusCode: 409,
+      message: 'Course has reached maximum capacity.',
+    });
+    expect(db.enrollment.create).not.toHaveBeenCalled();
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -278,5 +437,55 @@ describe('PaymentServices.markPaymentFailedOrCancelled - downgrade protection', 
       where: { id: 'inv_1', status: 'PENDING' },
       data: { status: 'FAILED' },
     });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 5. Admin manual payment confirmation (M5)
+// ---------------------------------------------------------------------------
+
+describe('PaymentServices.confirmPaymentAndEnroll (M5)', () => {
+  it.each<['PAID' | 'FAILED' | 'CANCELLED']>([['PAID'], ['FAILED'], ['CANCELLED']])(
+    'rejects confirming an invoice already in %s state with 400',
+    async (status) => {
+      db.invoice.findUnique.mockResolvedValue({ ...pendingInvoice, status });
+
+      await expect(PaymentServices.confirmPaymentAndEnroll('inv_1')).rejects.toMatchObject({
+        statusCode: 400,
+        message: `Cannot confirm invoice in ${status} state.`,
+      });
+
+      expect(db.invoice.updateMany).not.toHaveBeenCalled();
+    }
+  );
+
+  it('reactivates a DROPPED enrollment instead of creating a duplicate', async () => {
+    db.invoice.findUnique
+      .mockResolvedValueOnce(pendingInvoice)
+      .mockResolvedValueOnce({ ...pendingInvoice, status: 'PAID' });
+    db.invoice.updateMany.mockResolvedValue({ count: 1 });
+    db.enrollment.findUnique.mockResolvedValue({ id: 'enr_1', status: 'DROPPED' });
+    db.enrollment.update.mockResolvedValue({ id: 'enr_1', status: 'ACTIVE' });
+
+    const result = await PaymentServices.confirmPaymentAndEnroll('inv_1');
+
+    expect(result).toMatchObject({ id: 'inv_1', status: 'PAID' });
+    expect(db.enrollment.create).not.toHaveBeenCalled();
+    expect(db.enrollment.update).toHaveBeenCalledWith({
+      where: { id: 'enr_1' },
+      data: { status: 'ACTIVE' },
+    });
+  });
+
+  it('rejects concurrent double-confirm with 409 when updateMany affects 0 rows', async () => {
+    db.invoice.findUnique.mockResolvedValue(pendingInvoice);
+    db.invoice.updateMany.mockResolvedValue({ count: 0 });
+
+    await expect(PaymentServices.confirmPaymentAndEnroll('inv_1')).rejects.toMatchObject({
+      statusCode: 409,
+      message: 'Invoice was already processed.',
+    });
+
+    expect(db.enrollment.create).not.toHaveBeenCalled();
   });
 });

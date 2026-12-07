@@ -68,12 +68,15 @@ export const auth = betterAuth({
     user: {
       create: {
         after: async (user) => {
-          // 'user' is the newly created User record from better-auth
-          // We immediately generate their Student profile!
-          await prisma.student.create({
-            data: {
+          // Only generate a default Student profile for STUDENT accounts
+          const role = ((user as any).role as string | undefined) ?? 'STUDENT';
+          if (role !== 'STUDENT') return;
+
+          await prisma.student.upsert({
+            where: { userId: user.id },
+            update: {},
+            create: {
               userId: user.id,
-              // Add any default Student fields here if your schema requires them
             },
           });
         },
