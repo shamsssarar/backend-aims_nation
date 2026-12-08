@@ -9,6 +9,7 @@ import { auth } from './app/lib/auth.js';
 const app: Application = express();
 
 // Parsers
+app.set("trust proxy", 1);
 app.use(express.json());
 app.use(
   cors({
