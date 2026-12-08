@@ -17,7 +17,7 @@ const createCourseValidationSchema = z.object({
     .positive('Max capacity must be at least 1')
     .max(500, 'Max capacity cannot exceed 500')
     .optional(),
-  teacherApplicantId: z.string().min(1).optional(),
+  teacherId: z.string().min(1).optional(),
 });
 
 const updateCourseValidationSchema = z.object({
@@ -39,7 +39,7 @@ const updateCourseValidationSchema = z.object({
     .positive('Max capacity must be at least 1')
     .max(500, 'Max capacity cannot exceed 500')
     .optional(),
-  teacherApplicantId: z.string().min(1).optional(),
+  teacherId: z.string().min(1).nullable().optional(),
 });
 
 export const CourseValidations = {

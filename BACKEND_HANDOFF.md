@@ -47,8 +47,8 @@ All endpoints require `checkAuth(['ADMIN'])`. Validation schemas now expect flat
 | `GET /api/v1/user` | `ADMIN` | — | Lists all users. |
 | `GET /api/v1/user/:id` | `ADMIN` | — | Returns single user. |
 | `PATCH /api/v1/user/:id` | `ADMIN` | `{ name?: string, email?: string }` | Whitelisted to `name` and `email` only (cannot modify `role`). |
-| `PATCH /api/v1/user/:id/role` | `ADMIN` | `{ role: "ADMIN" \| "TEACHER" \| "STUDENT" }` | **NEW.** Dedicated role-change endpoint. Blocks self-demotion (`400`). |
-| `DELETE /api/v1/user/:id` | `ADMIN` | — | Deletes user. |
+| `PATCH /api/v1/user/:id/role` | `ADMIN` | `{ role: "ADMIN" \| "TEACHER" \| "STUDENT" }` | **NEW.** Dedicated role-change endpoint. Blocks self-demotion (`400`). Demoting a `TEACHER` automatically unassigns all their courses (`Course.teacherId = null`). |
+| `DELETE /api/v1/user/:id` | `ADMIN` | — | **Soft-deletes** the user (`deletedAt`), revokes all active sessions, and unassigns all their courses if they are a teacher (preserves academic history). |
 
 ---
 
@@ -66,11 +66,11 @@ All endpoints require `checkAuth(['ADMIN'])`. Validation schemas now expect flat
 
 | Method & Path | Auth | Request Payload | Notes / Changes |
 |---|---|---|---|
-| `GET /api/v1/courses` | Public | Query: `searchTerm`, `courseFee`, `maxCapacity`, `page`, `limit`, `sortBy`, `sortOrder` | Excludes soft-deleted courses (`deletedAt: null`). |
-| `GET /api/v1/courses/:id` | Public | — | **Breaking:** Returns `404` (previously `200` with `data: null`) if missing or soft-deleted. |
-| `GET /api/v1/courses/:courseId/public-summary` | Public | — | Unchanged; returns public non-sensitive summary (`404` if soft-deleted). |
-| `POST /api/v1/courses` | `ADMIN` | `{ title: string (3..200), description?: string (max 5000), courseFee: int >= 0, maxCapacity?: int (1..500), teacherApplicantId?: string }` | `teacherApplicantId` is now truly optional (creates unassigned course if omitted). |
-| `PATCH /api/v1/courses/:id` | `ADMIN` | `{ title?, description?, courseFee?, maxCapacity? }` | **Fixed (`M9`):** `courseFee` is now **optional** so title/description-only edits work. Returns `404` if soft-deleted. |
+| `GET /api/v1/courses` | Public | Query: `searchTerm`, `courseFee`, `maxCapacity`, `teacherId`, `page`, `limit`, `sortBy`, `sortOrder` | Excludes soft-deleted courses (`deletedAt: null`). **Breaking:** Returns `course.teacher` (`{ id, user: { id, name, email, image } } \| null`) instead of `course.teacherApplicant`. Departed/inactive teachers always resolve to `null`. |
+| `GET /api/v1/courses/:id` | Public | — | **Breaking:** Returns `404` if missing or soft-deleted, and includes active `course.teacher` (`null` if unassigned/inactive). |
+| `GET /api/v1/courses/:courseId/public-summary` | Public | — | Returns public non-sensitive summary (`404` if soft-deleted); `teacherName` is `null` if no active teacher is assigned. |
+| `POST /api/v1/courses` | `ADMIN` | `{ title: string (3..200), description?: string (max 5000), courseFee: int >= 0, maxCapacity?: int (1..500), teacherId?: string }` | **Breaking:** Uses **`teacherId`** (from `GET /api/v1/teachers`) instead of `teacherApplicantId`. Optional (creates unassigned course if omitted); rejects inactive/departed teachers (`404`). |
+| `PATCH /api/v1/courses/:id` | `ADMIN` | `{ title?, description?, courseFee?, maxCapacity?, teacherId?: string \| null }` | `courseFee` is optional; pass `teacherId` to reassign to an active teacher or `teacherId: null` to unassign. Returns `404` if soft-deleted. |
 | `DELETE /api/v1/courses/:id` | `ADMIN` | — | Soft-deletes course (`404` if already deleted). |
 | `GET /api/v1/courses/:courseId/roster` | `ADMIN`, `TEACHER` | — | **Fixed (`M9`):** Now works for `ADMIN` (previously threw `404`). `TEACHER` restricted to assigned active courses (`403` otherwise). |
 
@@ -196,7 +196,7 @@ The raw `err` property has been **removed** from all responses. Frontend error i
 2. Status dropdown (`PATCH /api/v1/careers/:id/status`) must only offer `PENDING`, `REVIEWED`, and `REJECTED` — disable the dropdown once an applicant's status is `HIRED`.
 3. Clicking **Hire** calls `POST /api/v1/careers/:id/hire` with `{ salary, bio? }`.
 4. Display the returned one-time `temporaryPassword` in a modal with a "Copy" button and a notice that the teacher should reset it (`requiresPasswordReset: true`). Do not persist `temporaryPassword` in browser storage.
-5. When creating a course (`POST /api/v1/courses`), `teacherApplicantId` may be omitted to create an unassigned draft course.
+5. When creating or updating a course (`POST /api/v1/courses`, `PATCH /api/v1/courses/:id`), assign an active teacher via `teacherId` (fetched from `GET /api/v1/teachers`, which only returns active non-deleted `TEACHER` accounts). Omit `teacherId` on create for an unassigned course, or pass `teacherId: null` on update to unassign. Read the assigned teacher from `course.teacher` (`null` if unassigned).
 
 ### 5. Admin Manual Enrollment Flow
 - Call `POST /api/v1/enrollments` with:

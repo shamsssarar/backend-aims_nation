@@ -5,97 +5,125 @@ import { prisma } from '../../lib/prisma.js';
 import { QueryBuilder } from '../../utils/queryBuilder.js';
 import { assertStaffCourseAccess, CourseAccessUser } from '../../utils/assertCourseAccess.js';
 
+const ACTIVE_TEACHER_INCLUDE = {
+  teacher: {
+    select: {
+      id: true,
+      user: {
+        select: {
+          id: true,
+          name: true,
+          email: true,
+          image: true,
+          role: true,
+          deletedAt: true,
+        },
+      },
+    },
+  },
+} as const;
+
+const assertActiveTeacher = async (teacherId: string) => {
+  const teacher = await prisma.teacher.findFirst({
+    where: {
+      id: teacherId,
+      user: {
+        deletedAt: null,
+        role: 'TEACHER',
+      },
+    },
+    select: { id: true },
+  });
+
+  if (!teacher) {
+    throw new AppError(404, 'Active teacher not found.');
+  }
+
+  return teacher;
+};
+
+const sanitizeCourseTeacher = <T extends Record<string, any>>(course: T): T => {
+  const teacher = course.teacher;
+  if (!teacher || !teacher.user || teacher.user.deletedAt || teacher.user.role !== 'TEACHER') {
+    return {
+      ...course,
+      teacherId: null,
+      teacher: null,
+    };
+  }
+
+  return {
+    ...course,
+    teacher: {
+      id: teacher.id,
+      user: {
+        id: teacher.user.id,
+        name: teacher.user.name,
+        email: teacher.user.email,
+        image: teacher.user.image,
+      },
+    },
+  };
+};
+
 const createCourse = async (payload: {
   title: string;
   description?: string;
   courseFee: number;
   maxCapacity?: number;
-  teacherApplicantId?: string;
+  teacherId?: string;
 }) => {
-  let teacherId: string | null = null;
-  let teacherApplicantId: string | null = null;
+  let verifiedTeacherId: string | null = null;
 
-  if (payload.teacherApplicantId) {
-    // 1. Find the original job application to get their email
-    const application = await prisma.teacherApplication.findUnique({
-      where: { id: payload.teacherApplicantId },
-    });
-
-    if (!application) {
-      throw new AppError(404, 'Teacher application not found.');
-    }
-
-    // 2. Find the User account that was created when they were hired
-    const user = await prisma.user.findUnique({
-      where: { email: application.email },
-    });
-
-    if (!user) {
-      throw new AppError(
-        404,
-        'User account for this teacher not found. Did the hiring process finish?'
-      );
-    }
-
-    // 3. Find their official Teacher Profile connected to that User account
-    const teacherProfile = await prisma.teacher.findUnique({
-      where: { userId: user.id },
-    });
-
-    if (!teacherProfile) {
-      throw new AppError(404, 'Teacher profile not found.');
-    }
-
-    teacherApplicantId = payload.teacherApplicantId;
-    teacherId = teacherProfile.id;
+  if (payload.teacherId) {
+    const teacher = await assertActiveTeacher(payload.teacherId);
+    verifiedTeacherId = teacher.id;
   }
 
-  // 4. Create the Course (with or without an assigned teacher)
   const result = await prisma.course.create({
     data: {
       title: payload.title,
       description: payload.description ?? null,
       courseFee: payload.courseFee,
       maxCapacity: payload.maxCapacity ?? 20,
-      teacherApplicantId,
-      teacherId,
+      teacherId: verifiedTeacherId,
     },
+    include: ACTIVE_TEACHER_INCLUDE,
   });
 
-  return result;
+  return sanitizeCourseTeacher(result);
 };
 
 const getAllCourses = async (query: IQueryParams): Promise<IQueryResult<Course>> => {
-  // 👉 2. Initialize the QueryBuilder
   const courseQuery = new QueryBuilder<Course>(prisma.course, query, {
-    // What fields should the main search bar look at?
     searchableFields: ['title', 'description'],
-
-    // What exact fields are users allowed to filter by?
-    filterableFields: ['status', 'courseFee', 'maxCapacity'],
+    filterableFields: ['courseFee', 'maxCapacity', 'teacherId'],
   });
 
-  // 👉 3. Chain the methods and execute
   const result = await courseQuery
     .where({ deletedAt: null })
     .search()
     .filter()
     .sort()
     .paginate()
-    .include({ teacherApplicant: { select: { name: true, email: true } } })
+    .include(ACTIVE_TEACHER_INCLUDE)
     .execute();
 
-  return result; // This now returns { data: [...], meta: { page, limit, total } }
+  return {
+    ...result,
+    data: result.data.map((course) => sanitizeCourseTeacher(course as any)),
+  };
 };
 
 const getCourseById = async (id: string): Promise<Course> => {
   const result = await prisma.course.findFirst({
     where: { id, deletedAt: null },
+    include: ACTIVE_TEACHER_INCLUDE,
   });
   if (!result) {
     throw new AppError(404, 'Course not found');
   }
-  return result;
+  return sanitizeCourseTeacher(result) as unknown as Course;
 };
 
 const getPublicSummary = async (courseId: string) => {
@@ -114,6 +142,8 @@ const getPublicSummary = async (courseId: string) => {
           user: {
             select: {
               name: true,
+              role: true,
+              deletedAt: true,
             },
           },
         },
@@ -126,6 +156,11 @@ const getPublicSummary = async (courseId: string) => {
     throw new AppError(404, 'Course not found');
   }
 
+  const hasActiveTeacher =
+    course.teacher?.user &&
+    !course.teacher.user.deletedAt &&
+    course.teacher.user.role === 'TEACHER';
+
   // Shape it clearly for the frontend/AI public path
   return {
     id: course.id,
@@ -134,7 +169,7 @@ const getPublicSummary = async (courseId: string) => {
     fee: course.courseFee,
     schedule: course.schedule ?? null,
     capacity: course.maxCapacity,
-    teacherName: course.teacher?.user?.name ?? null,
+    teacherName: hasActiveTeacher ? course.teacher!.user.name : null,
     lastUpdated: course.updatedAt,
   };
 };
@@ -146,6 +181,7 @@ const updateCourse = async (
     description?: string;
     courseFee: number;
     maxCapacity?: number;
+    teacherId?: string | null;
   }>
 ): Promise<Course> => {
   const existing = await prisma.course.findFirst({
@@ -161,17 +197,27 @@ const updateCourse = async (
     description: string;
     courseFee: number;
     maxCapacity: number;
+    teacherId: string | null;
   }> = {};
   if (payload.title !== undefined) data.title = payload.title;
   if (payload.description !== undefined) data.description = payload.description;
   if (payload.courseFee !== undefined) data.courseFee = payload.courseFee;
   if (payload.maxCapacity !== undefined) data.maxCapacity = payload.maxCapacity;
+  if (payload.teacherId !== undefined) {
+    if (payload.teacherId === null) {
+      data.teacherId = null;
+    } else {
+      const teacher = await assertActiveTeacher(payload.teacherId);
+      data.teacherId = teacher.id;
+    }
+  }
 
   const result = await prisma.course.update({
     where: { id },
     data,
+    include: ACTIVE_TEACHER_INCLUDE,
   });
-  return result;
+  return sanitizeCourseTeacher(result) as unknown as Course;
 };
 
 const deleteCourse = async (id: string): Promise<Course> => {

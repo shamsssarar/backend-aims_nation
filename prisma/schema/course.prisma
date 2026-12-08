@@ -7,10 +7,7 @@ model Course {
   courseFee Int
 
   teacherId String?
-  teacher   Teacher? @relation(fields: [teacherId], references: [id])
-
-  teacherApplicantId String? 
-  teacherApplicant TeacherApplication? @relation(fields: [teacherApplicantId], references: [id])
+  teacher   Teacher? @relation(fields: [teacherId], references: [id], onDelete: SetNull)
 
   schedule      String?         // e.g., "Sat/Sun 3:00 PM - 5:00 PM"
   roomNumber    String?         // e.g., "Room 1", "Room 2"

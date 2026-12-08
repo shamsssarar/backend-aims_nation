@@ -33,6 +33,12 @@ const getMyClasses = async (userId: string) => {
 
 const getAllTeachers = async () => {
   const teachers = await prisma.teacher.findMany({
+    where: {
+      user: {
+        deletedAt: null,
+        role: 'TEACHER',
+      },
+    },
     include: {
       user: {
         select: {
