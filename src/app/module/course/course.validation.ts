@@ -1,5 +1,10 @@
 import { z } from 'zod';
 
+const optionalTeacherIdField = z.preprocess(
+  (val) => (val === '' ? null : val),
+  z.string().min(1).nullable().optional()
+);
+
 const createCourseValidationSchema = z.object({
   title: z
     .string('Course title is required')
@@ -17,7 +22,7 @@ const createCourseValidationSchema = z.object({
     .positive('Max capacity must be at least 1')
     .max(500, 'Max capacity cannot exceed 500')
     .optional(),
-  teacherId: z.string().min(1).optional(),
+  teacherId: optionalTeacherIdField,
 });
 
 const updateCourseValidationSchema = z.object({
@@ -39,10 +44,15 @@ const updateCourseValidationSchema = z.object({
     .positive('Max capacity must be at least 1')
     .max(500, 'Max capacity cannot exceed 500')
     .optional(),
-  teacherId: z.string().min(1).nullable().optional(),
+  teacherId: optionalTeacherIdField,
+});
+
+const assignTeacherValidationSchema = z.object({
+  teacherId: z.preprocess((val) => (val === '' ? null : val), z.string().min(1).nullable()),
 });
 
 export const CourseValidations = {
   createCourseValidationSchema,
   updateCourseValidationSchema,
+  assignTeacherValidationSchema,
 };

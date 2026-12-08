@@ -4,6 +4,7 @@ import { IQueryParams, IQueryResult } from '../../interfaces/query.interface.js'
 import { prisma } from '../../lib/prisma.js';
 import { QueryBuilder } from '../../utils/queryBuilder.js';
 import { assertStaffCourseAccess, CourseAccessUser } from '../../utils/assertCourseAccess.js';
+import { assertActiveTeacher } from '../../utils/assertActiveTeacher.js';
 
 const ACTIVE_TEACHER_INCLUDE = {
   teacher: {
@@ -22,25 +23,6 @@ const ACTIVE_TEACHER_INCLUDE = {
     },
   },
 } as const;
-
-const assertActiveTeacher = async (teacherId: string) => {
-  const teacher = await prisma.teacher.findFirst({
-    where: {
-      id: teacherId,
-      user: {
-        deletedAt: null,
-        role: 'TEACHER',
-      },
-    },
-    select: { id: true },
-  });
-
-  if (!teacher) {
-    throw new AppError(404, 'Active teacher not found.');
-  }
-
-  return teacher;
-};
 
 const sanitizeCourseTeacher = <T extends Record<string, any>>(course: T): T => {
   const teacher = course.teacher;
@@ -71,7 +53,7 @@ const createCourse = async (payload: {
   description?: string;
   courseFee: number;
   maxCapacity?: number;
-  teacherId?: string;
+  teacherId?: string | null;
 }) => {
   let verifiedTeacherId: string | null = null;
 
@@ -95,13 +77,18 @@ const createCourse = async (payload: {
 };
 
 const getAllCourses = async (query: IQueryParams): Promise<IQueryResult<Course>> => {
-  const courseQuery = new QueryBuilder<Course>(prisma.course, query, {
+  const { unassigned, ...restQuery } = query as Record<string, unknown>;
+
+  const courseQuery = new QueryBuilder<Course>(prisma.course, restQuery as IQueryParams, {
     searchableFields: ['title', 'description'],
     filterableFields: ['courseFee', 'maxCapacity', 'teacherId'],
   });
 
   const result = await courseQuery
-    .where({ deletedAt: null })
+    .where({
+      deletedAt: null,
+      ...(unassigned === 'true' ? { teacherId: null } : {}),
+    })
     .search()
     .filter()
     .sort()
@@ -220,6 +207,10 @@ const updateCourse = async (
   return sanitizeCourseTeacher(result) as unknown as Course;
 };
 
+const assignTeacherToCourse = async (courseId: string, teacherId: string | null) => {
+  return await updateCourse(courseId, { teacherId });
+};
+
 const deleteCourse = async (id: string): Promise<Course> => {
   const existing = await prisma.course.findFirst({
     where: { id, deletedAt: null },
@@ -309,5 +300,6 @@ export const CourseServices = {
   getPublicSummary,
   getCourseRoster,
   updateCourse,
+  assignTeacherToCourse,
   deleteCourse,
 };

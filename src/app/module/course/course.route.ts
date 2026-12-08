@@ -31,6 +31,13 @@ router.get('/:id', CourseControllers.getCourseById);
 router.get('/:courseId/recommendations', CourseControllers.getRecommendations);
 
 router.patch(
+  '/:id/assign-teacher',
+  checkAuth(['ADMIN']),
+  validateRequest(CourseValidations.assignTeacherValidationSchema),
+  CourseControllers.assignTeacher
+);
+
+router.patch(
   '/:id',
   checkAuth(['ADMIN']),
   validateRequest(CourseValidations.updateCourseValidationSchema),

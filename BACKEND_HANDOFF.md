@@ -66,10 +66,11 @@ All endpoints require `checkAuth(['ADMIN'])`. Validation schemas now expect flat
 
 | Method & Path | Auth | Request Payload | Notes / Changes |
 |---|---|---|---|
-| `GET /api/v1/courses` | Public | Query: `searchTerm`, `courseFee`, `maxCapacity`, `teacherId`, `page`, `limit`, `sortBy`, `sortOrder` | Excludes soft-deleted courses (`deletedAt: null`). **Breaking:** Returns `course.teacher` (`{ id, user: { id, name, email, image } } \| null`) instead of `course.teacherApplicant`. Departed/inactive teachers always resolve to `null`. |
+| `GET /api/v1/courses` | Public | Query: `searchTerm`, `courseFee`, `maxCapacity`, `teacherId`, **`unassigned=true`**, `page`, `limit`, `sortBy`, `sortOrder` | Excludes soft-deleted courses (`deletedAt: null`). Pass `?unassigned=true` to list only courses with `teacherId: null`. **Breaking:** Returns `course.teacher` (`{ id, user: { id, name, email, image } } \| null`) instead of `course.teacherApplicant`. Departed/inactive teachers always resolve to `null`. |
 | `GET /api/v1/courses/:id` | Public | — | **Breaking:** Returns `404` if missing or soft-deleted, and includes active `course.teacher` (`null` if unassigned/inactive). |
 | `GET /api/v1/courses/:courseId/public-summary` | Public | — | Returns public non-sensitive summary (`404` if soft-deleted); `teacherName` is `null` if no active teacher is assigned. |
-| `POST /api/v1/courses` | `ADMIN` | `{ title: string (3..200), description?: string (max 5000), courseFee: int >= 0, maxCapacity?: int (1..500), teacherId?: string }` | **Breaking:** Uses **`teacherId`** (from `GET /api/v1/teachers`) instead of `teacherApplicantId`. Optional (creates unassigned course if omitted); rejects inactive/departed teachers (`404`). |
+| `POST /api/v1/courses` | `ADMIN` | `{ title: string (3..200), description?: string (max 5000), courseFee: int >= 0, maxCapacity?: int (1..500), teacherId?: string \| null }` | **Breaking:** Uses **`teacherId`** (accepts `teacher.id` or `teacher.userId` from `GET /api/v1/teachers`) instead of `teacherApplicantId`. Empty string `""` / `null` / omitted creates an unassigned course; rejects inactive/departed teachers (`404`). |
+| `PATCH /api/v1/courses/:id/assign-teacher` | `ADMIN` | `{ teacherId: string \| null }` | **NEW.** Dedicated endpoint to assign an active teacher to a course (`teacherId`), reassign, or unassign (`teacherId: null` or `""`). |
 | `PATCH /api/v1/courses/:id` | `ADMIN` | `{ title?, description?, courseFee?, maxCapacity?, teacherId?: string \| null }` | `courseFee` is optional; pass `teacherId` to reassign to an active teacher or `teacherId: null` to unassign. Returns `404` if soft-deleted. |
 | `DELETE /api/v1/courses/:id` | `ADMIN` | — | Soft-deletes course (`404` if already deleted). |
 | `GET /api/v1/courses/:courseId/roster` | `ADMIN`, `TEACHER` | — | **Fixed (`M9`):** Now works for `ADMIN` (previously threw `404`). `TEACHER` restricted to assigned active courses (`403` otherwise). |
@@ -125,6 +126,9 @@ All endpoints require `checkAuth(['ADMIN'])`. Validation schemas now expect flat
 | Method & Path | Auth | Notes / Breaking Changes |
 |---|---|---|
 | `PATCH /api/v1/students/:id` | `ADMIN`, `STUDENT` | **Security (`H3`):** `STUDENT` may only update their own record (`403` for any other student's `id` or `userId`). Returns `404` (previously `500`) if not found. Allowed fields: `{ contactNo?, bloodGroup? }`. |
+| `GET /api/v1/teachers` | `ADMIN` | Returns **active hired teachers only** (`deletedAt: null`, `role: 'TEACHER'`), ordered newest-hired first, including each teacher's assigned `courses: [{ id, title, courseFee }]`, `image`, and `certifications`. |
+| `POST /api/v1/teachers/:id/assign-course` | `ADMIN` | **NEW.** Body: `{ courseId: string }`. Assigns an active course directly from the Teacher Bar (`:id` accepts `teacher.id` or `teacher.userId`). Rejects inactive/departed teachers (`404`). |
+| `DELETE /api/v1/teachers/:id/courses/:courseId` | `ADMIN` | **NEW.** Unassigns `courseId` from that teacher (`Course.teacherId = null`). |
 | `GET /api/v1/teachers/my-classes` | `TEACHER`, `ADMIN` | Excludes soft-deleted courses and counts only `ACTIVE` enrollments. |
 | `PATCH /api/v1/teachers/:id` | `ADMIN` | **Now validated (`M10`):** `{ contactNo?: string (max 15), salary?: int >= 0 }`. |
 | `POST /api/v1/careers/apply` | Public | **Now validated (`M10`):** `email` must be a valid email; `resumeLink` must be a valid `http://` or `https://` URL (`javascript:` blocked). |
@@ -196,7 +200,11 @@ The raw `err` property has been **removed** from all responses. Frontend error i
 2. Status dropdown (`PATCH /api/v1/careers/:id/status`) must only offer `PENDING`, `REVIEWED`, and `REJECTED` — disable the dropdown once an applicant's status is `HIRED`.
 3. Clicking **Hire** calls `POST /api/v1/careers/:id/hire` with `{ salary, bio? }`.
 4. Display the returned one-time `temporaryPassword` in a modal with a "Copy" button and a notice that the teacher should reset it (`requiresPasswordReset: true`). Do not persist `temporaryPassword` in browser storage.
-5. When creating or updating a course (`POST /api/v1/courses`, `PATCH /api/v1/courses/:id`), assign an active teacher via `teacherId` (fetched from `GET /api/v1/teachers`, which only returns active non-deleted `TEACHER` accounts). Omit `teacherId` on create for an unassigned course, or pass `teacherId: null` on update to unassign. Read the assigned teacher from `course.teacher` (`null` if unassigned).
+5. **Assigning Courses to Active Teachers (Teacher Bar & Course Forms):**
+   - After hiring (`POST /api/v1/careers/:id/hire`), refetch `GET /api/v1/teachers` — the newly hired teacher immediately appears at the top with `courses: []`.
+   - **From the Teacher Bar:** Show `teacher.courses` badges (unassign via `DELETE /api/v1/teachers/:teacherId/courses/:courseId`) and an **"Assign Course"** button populated from `GET /api/v1/courses?unassigned=true` submitting `POST /api/v1/teachers/:teacherId/assign-course` with `{ courseId }`.
+   - **When Creating a Course (`POST /api/v1/courses`):** Populate the teacher dropdown from `GET /api/v1/teachers` (`value={teacher.id}`), or leave empty (`""` / `null`) to create an unassigned course.
+   - **When Assigning Later on a Course:** On any course where `course.teacher === null`, render an **"Assign Teacher"** dropdown calling `PATCH /api/v1/courses/:courseId/assign-teacher` with `{ teacherId }` (or `{ teacherId: null }` to unassign).
 
 ### 5. Admin Manual Enrollment Flow
 - Call `POST /api/v1/enrollments` with:

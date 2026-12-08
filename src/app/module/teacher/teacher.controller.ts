@@ -40,10 +40,33 @@ const updateTeacher = catchAsync(async (req: Request, res: Response) => {
   });
 });
 
-// Export it
+const assignCourse = catchAsync(async (req: Request, res: Response) => {
+  const { id } = req.params;
+  const { courseId } = req.body as { courseId: string };
+  const result = await TeacherServices.assignCourseToTeacher(id as string, courseId);
+
+  res.status(200).json({
+    success: true,
+    message: 'Course assigned to teacher successfully',
+    data: result,
+  });
+});
+
+const unassignCourse = catchAsync(async (req: Request, res: Response) => {
+  const { id, courseId } = req.params;
+  const result = await TeacherServices.unassignCourseFromTeacher(id as string, courseId as string);
+
+  res.status(200).json({
+    success: true,
+    message: 'Course unassigned from teacher successfully',
+    data: result,
+  });
+});
 
 export const TeacherController = {
   getMyClasses,
   getAllTeachers,
   updateTeacher,
+  assignCourse,
+  unassignCourse,
 };

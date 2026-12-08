@@ -1,6 +1,7 @@
 // src/app/module/teacher/teacher.service.ts
 import AppError from '../../errorHelpers/AppError.js';
-import { prisma } from '../../lib/prisma.js'; // Adjust path to your prisma instance
+import { prisma } from '../../lib/prisma.js';
+import { assertActiveTeacher } from '../../utils/assertActiveTeacher.js';
 
 const getMyClasses = async (userId: string) => {
   // 1. Find the Teacher profile using the authenticated User's ID
@@ -44,20 +45,92 @@ const getAllTeachers = async () => {
         select: {
           name: true,
           email: true,
+          image: true,
         },
       },
+      courses: {
+        where: { deletedAt: null },
+        select: {
+          id: true,
+          title: true,
+          courseFee: true,
+        },
+        orderBy: { createdAt: 'desc' },
+      },
     },
+    orderBy: { createdAt: 'desc' },
   });
 
-  // Let's format it nicely for the frontend dropdown!
+  // Formatted for Admin Teacher Bar and Course Teacher Dropdowns (active teachers only)
   return teachers.map((teacher) => ({
     id: teacher.id,
     userId: teacher.userId,
     name: teacher.user.name,
     email: teacher.user.email,
+    image: teacher.user.image,
     salary: teacher.salary,
     contactNo: teacher.contactNo,
+    certifications: teacher.certifications,
+    courses: teacher.courses,
   }));
+};
+
+const assignCourseToTeacher = async (teacherIdentifier: string, courseId: string) => {
+  const teacher = await assertActiveTeacher(teacherIdentifier);
+
+  const course = await prisma.course.findFirst({
+    where: { id: courseId, deletedAt: null },
+    select: { id: true },
+  });
+
+  if (!course) {
+    throw new AppError(404, 'Course not found.');
+  }
+
+  return await prisma.course.update({
+    where: { id: course.id },
+    data: { teacherId: teacher.id },
+    include: {
+      teacher: {
+        select: {
+          id: true,
+          user: {
+            select: {
+              id: true,
+              name: true,
+              email: true,
+              image: true,
+            },
+          },
+        },
+      },
+    },
+  });
+};
+
+const unassignCourseFromTeacher = async (teacherIdentifier: string, courseId: string) => {
+  const teacher = await assertActiveTeacher(teacherIdentifier);
+
+  const course = await prisma.course.findFirst({
+    where: { id: courseId, deletedAt: null },
+    select: { id: true, teacherId: true },
+  });
+
+  if (!course) {
+    throw new AppError(404, 'Course not found.');
+  }
+
+  if (course.teacherId !== teacher.id) {
+    throw new AppError(400, 'This course is not assigned to the specified teacher.');
+  }
+
+  return await prisma.course.update({
+    where: { id: course.id },
+    data: { teacherId: null },
+    include: {
+      teacher: true,
+    },
+  });
 };
 
 const updateTeacher = async (
@@ -81,4 +154,6 @@ export const TeacherServices = {
   getMyClasses,
   getAllTeachers,
   updateTeacher,
+  assignCourseToTeacher,
+  unassignCourseFromTeacher,
 };

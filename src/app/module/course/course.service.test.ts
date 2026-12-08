@@ -135,7 +135,7 @@ describe('Course contracts, active teacher integrity & roster', () => {
     expect(db.teacher.findUnique).not.toHaveBeenCalled();
   });
 
-  it('updateCourseValidationSchema allows title-only updates and nullable teacherId', () => {
+  it('updateCourseValidationSchema allows title-only updates, empty string, and nullable teacherId', () => {
     expect(
       CourseValidations.updateCourseValidationSchema.safeParse({
         title: 'Updated Title',
@@ -147,6 +147,16 @@ describe('Course contracts, active teacher integrity & roster', () => {
         teacherId: null,
       }).success
     ).toBe(true);
+
+    const emptyCreate = CourseValidations.createCourseValidationSchema.safeParse({
+      title: 'Chemistry 101',
+      courseFee: 3000,
+      teacherId: '',
+    });
+    expect(emptyCreate.success).toBe(true);
+    if (emptyCreate.success) {
+      expect(emptyCreate.data.teacherId).toBeNull();
+    }
   });
 });
 

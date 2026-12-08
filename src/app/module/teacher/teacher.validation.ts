@@ -12,3 +12,7 @@ export const updateTeacherValidationSchema = z.object({
     .nonnegative('Salary cannot be negative')
     .optional(),
 });
+
+export const assignCourseToTeacherSchema = z.object({
+  courseId: z.string('Course ID is required').trim().min(1, 'Course ID is required'),
+});

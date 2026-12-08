@@ -85,6 +85,21 @@ const updateCourse = catchAsync(async (req: Request, res: Response) => {
   });
 });
 
+const assignTeacher = catchAsync(async (req: Request, res: Response) => {
+  const { id } = req.params;
+  const { teacherId } = req.body as { teacherId: string | null };
+  const result = await CourseServices.assignTeacherToCourse(id as string, teacherId);
+
+  sendResponse(res, {
+    httpStatusCode: 200,
+    success: true,
+    message: teacherId
+      ? 'Teacher assigned to course successfully'
+      : 'Teacher unassigned from course successfully',
+    data: result,
+  });
+});
+
 const deleteCourse = catchAsync(async (req: Request, res: Response) => {
   const { id } = req.params;
   const result = await CourseServices.deleteCourse(id as string);
@@ -123,6 +138,7 @@ export const CourseControllers = {
   getCourseById,
   getPublicCourseSummary,
   updateCourse,
+  assignTeacher,
   deleteCourse,
   getCourseRoster,
   getRecommendations,
